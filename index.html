@@ -1277,14 +1277,17 @@ let LOG_SHOWN=[],allClearUndo=null;
 /* same email content, whatever time it was imported: catches an email added twice (saved .eml, then pasted from Outlook on the web) */
 /* two crew members on the same flight are two changes: their names and trip / voucher numbers keep them apart */
 const chgBody=c=>{const w=c.was||{};const who=(Array.isArray(c.crewList)?c.crewList:[]).map(x=>crewKey(x&&x.name)).filter(Boolean).sort().join(",");
-  return [c.airline,normFlight(c.flight),c.arrival,c.checkIn,c.checkOut,normFlight(c.depFlight),c.depTime,c.type,normFlight(w.flight),w.arrival,!!c.prebook,c.crew,+c.rooms||1,String(c.voucher||"").replace(/\s+/g,"").toUpperCase(),who].join("|")};
+  return [/^united/i.test(c.airline||"")?"United":c.airline,normFlight(c.flight),c.arrival,c.checkIn,c.checkOut,normFlight(c.depFlight),c.depTime,c.type,normFlight(w.flight),w.arrival,!!c.prebook,c.crew,+c.rooms||1,String(c.voucher||"").replace(/\s+/g,"").toUpperCase(),who].join("|")};
 /* A duplicate: the same line (airline, flight, times, dates, type, rooms, voucher, crew) logged again later, from any email.
    The first one counts; later copies don't (every airline). Two identical lines in the same email are two real rooms. */
 let twinIdx=null,twinFor=null;
 const chgTwin=c=>{if(!c||!c.id)return null;
   if(twinFor!==changes){twinFor=changes;twinIdx=new Map();changes.forEach(x=>{const k=chgBody(x);(twinIdx.get(k)||twinIdx.set(k,[]).get(k)).push(x)})}
   const L=twinIdx.get(chgBody(c));if(!L||L.length<2)return null;const r=String(c.receivedAt||"");
-  return L.find(x=>x.id!==c.id&&String(x.receivedAt||"")<r&&String(x.receivedAt||"").slice(0,16)!==r.slice(0,16))||null};
+  const older=L.find(x=>x.id!==c.id&&String(x.receivedAt||"")<r&&String(x.receivedAt||"").slice(0,16)!==r.slice(0,16));if(older)return older;
+  /* the same email added again later (another desk, or dropped in twice): same email, added more than 20 seconds apart. Lines of one import are seconds apart and stay two real rooms. */
+  const at=x=>Date.parse(x.updatedAt||x.createdAt||"")||0;if(!c.emailId)return null;
+  return L.find(x=>x.id!==c.id&&x.emailId===c.emailId&&at(x)&&at(c)&&at(c)-at(x)>20000)||null};
 const chgSig=c=>{const w=c.was||{};return [c.airline,normFlight(c.flight),c.arrival,c.checkIn,c.checkOut,normFlight(c.depFlight),c.depTime,c.type,normFlight(w.flight),w.arrival,!!c.prebook,String(c.receivedAt||"").slice(0,16),c.crew].join("|")};
 /* "Find email": an Outlook search line for the email a change came from (subject + day it arrived + voucher or flight numbers) */
 function traceQuery(o){const subj=String(o.emailSubject||o.subject||"").replace(/["\r\n]/g," ").replace(/\s+/g," ").trim();
