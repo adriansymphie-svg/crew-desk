@@ -1624,7 +1624,7 @@ function fdSlots(o,day){const nf=normFlight(o.flight||""),out=[];if(!nf&&!o.id)r
   return out}
 function fdSlotsHTML(o,day){const S=fdSlots(o,day);if(!S.length)return "";const filled=S.filter(x=>x.v).length;
   if(KIOSK)return filled?`<div class="fd-rmro">🛏 ${S.filter(x=>x.v).map(x=>`<b>${esc(x.v)}</b>`).join(", ")}</div>`:"";
-  return `<div class="fd-rms" title="Room numbers: saved on the airline tab / Add-ons tab too">🛏 ${S.map(x=>`<input type="text" inputmode="numeric" class="fd-rm${x.v?"":" empty"}" data-fdrm="${esc(x.k)}" data-fdday="${esc(day)}" value="${esc(x.v)}" placeholder="${x.tag?esc(x.tag):"Room"}" ${canWrite?"":"disabled"}>`).join("")}<span class="fd-rmn">${filled}/${S.length}</span></div>`}
+  return `<div class="fd-rms" title="Room numbers: saved on the airline tab / Add-ons tab too">🛏 ${S.map(x=>`<input type="text" inputmode="numeric" class="fd-rm${x.v?"":" empty"}" data-fdrm="${esc(x.k)}" data-fdrmday="${esc(day)}" value="${esc(x.v)}" placeholder="${x.tag?esc(x.tag):"Room"}" ${canWrite?"":"disabled"}>`).join("")}<span class="fd-rmn">${filled}/${S.length}</span></div>`}
 async function fdRmSave(k,day,v){v=String(v||"").trim();const [t,...rest]=k.split("|");const i=+rest.pop(),key=rest.join("|");
   try{
     if(t==="ao"){const a=AOs().find(x=>x.id===key);if(!a)return;const ppl=aoPad(a).map(p=>Object.assign({},p));while(ppl.length<=i)ppl.push({name:"",empId:"",base:"",room:""});if((ppl[i].room||"")===v)return;ppl[i].room=v;a.people=ppl;await db.doc("addons/"+a.id).update({people:ppl})}
@@ -1641,7 +1641,7 @@ async function fdRmSave(k,day,v){v=String(v||"").trim();const [t,...rest]=k.spli
       d.date=d.date||day;await db.doc("uasheets/fd-"+day).set(d);const j=uasheets.findIndex(x=>x.id==="fd-"+day);const loc=Object.assign({id:"fd-"+day},d);if(j>=0)uasheets[j]=loc;else uasheets.push(loc)}
     toast(v?`Room ${v} saved`:"Room cleared")}catch(e){toast(writeErr(e))}
   renderFront()}
-document.addEventListener("change",e=>{const t=e.target;if(!t||!t.dataset||!t.dataset.fdrm)return;fdRmSave(t.dataset.fdrm,t.dataset.fdday,t.value)});
+document.addEventListener("change",e=>{const t=e.target;if(!t||!t.dataset||!t.dataset.fdrm)return;fdRmSave(t.dataset.fdrm,t.dataset.fdrmday,t.value)});
 /* Enter moves to the next room box */
 document.addEventListener("keydown",e=>{const t=e.target;if(e.key!=="Enter"||!t||!t.dataset||!t.dataset.fdrm)return;e.preventDefault();const all=[...document.querySelectorAll("[data-fdrm]")];const n=all[all.indexOf(t)+1];const nk=n&&n.dataset.fdrm;
   if(n)n.focus();else t.blur();/* the next box again after the save redraws the page */if(nk)setTimeout(()=>{const x=document.querySelector(`[data-fdrm="${CSS.escape(nk)}"]`);if(x&&document.activeElement!==x)x.focus()},400)});
