@@ -1600,6 +1600,8 @@ async function fdStaySet(k,v){v=String(v||"").trim();const d=Object.assign({},(u
 document.addEventListener("change",e=>{const t=e.target;if(t&&t.dataset&&t.dataset.fdstay){fdStaySet(t.dataset.fdstay,t.value)}});
 /* ---- Front Desk room boxes: one per room on each crew line. What PBX types here is saved where each tab keeps it
    (United / Southwest / Alaska / UPS / WestJet tab, Qatar / ITA crew list, Add-ons tab), and what's typed there shows here. ---- */
+/* each tab's list is built once per Front Desk refresh, not once per crew line */
+let fdMemo={t:0,m:new Map()};const fdM=(k,f)=>{if(fdMemo.t!==fdRenderT){fdMemo={t:fdRenderT,m:new Map()}}if(!fdMemo.m.has(k))fdMemo.m.set(k,f());return fdMemo.m.get(k)};let fdRenderT=0;
 function fdSlots(o,day){const nf=normFlight(o.flight||""),out=[];if(!nf&&!o.id)return out;const t=o.time||"";
   const pick=(L,fl,tm)=>{const m=L.filter(x=>normFlight(fl(x)||"")===nf);const e=m.filter(x=>(tm(x)||"")===t);return e.length?e:m};
   const kinds=new Set((o.parts||[]).filter(p=>p.rooms>0).map(p=>p.kind));
@@ -1607,9 +1609,9 @@ function fdSlots(o,day){const nf=normFlight(o.flight||""),out=[];if(!nf&&!o.id)r
   if(kinds.has("Add-on"))AOs().filter(a=>!aoIsCx(a)&&alN0(a.airline)===alN0(o.airline)&&aoNight(a)===day).forEach(a=>{aoPad(a).forEach((p,i)=>{const f=normFlight(p.arrFlight||a.arrFlight||"");
     if((o.id&&o.id===a.id)||(nf&&f===nf))out.push({k:"ao|"+a.id+"|"+i,v:String(p.room||""),tag:p.name?aoBare(p.name).split(" ")[0]:"Add-on"})})});
   if(kinds.has("Scheduled")){try{
-    if(alN0(o.airline)==="United"){pick(uaLines(day).sched,x=>x.flight,x=>x.arrival).forEach(x=>out.push({k:"ua|"+x.key+"|"+x.i,v:x.room||""}))}
-    else if(o.airline==="Southwest"){pick(swGroups(day).groups.filter(g=>g.kind!=="ao"),g=>g.flight,g=>g.atHotel).forEach(g=>{for(let i=0;i<g.n;i++)out.push({k:"wn|"+g.key+"|"+i,v:(g.rooms||[])[i]||""})})}
-    else if(API_HUB[o.airline]){pick(apiGroups(o.airline,day).groups.filter(g=>g.kind!=="ao"&&!g.taBlock),g=>g.flight,g=>g.atHotel).forEach(g=>{for(let i=0;i<g.n;i++)out.push({k:"api:"+o.airline+"|"+g.key+"|"+i,v:(g.rooms||[])[i]||""})})}
+    if(alN0(o.airline)==="United"){pick(fdM("ua"+day,()=>uaLines(day)).sched,x=>x.flight,x=>x.arrival).forEach(x=>out.push({k:"ua|"+x.key+"|"+x.i,v:x.room||""}))}
+    else if(o.airline==="Southwest"){pick(fdM("wn"+day,()=>swGroups(day)).groups.filter(g=>g.kind!=="ao"),g=>g.flight,g=>g.atHotel).forEach(g=>{for(let i=0;i<g.n;i++)out.push({k:"wn|"+g.key+"|"+i,v:(g.rooms||[])[i]||""})})}
+    else if(API_HUB[o.airline]){pick(fdM("api"+o.airline+day,()=>apiGroups(o.airline,day)).groups.filter(g=>g.kind!=="ao"&&!g.taBlock),g=>g.flight,g=>g.atHotel).forEach(g=>{for(let i=0;i<g.n;i++)out.push({k:"api:"+o.airline+"|"+g.key+"|"+i,v:(g.rooms||[])[i]||""})})}
     else{dedupeDailies(dailies).filter(g=>groupNight(g)===day&&alN0(g.airline)===alN0(o.airline)&&normFlight(g.flight)===nf).forEach(g=>{const off=crewOffFor(g);(g.crew||[]).forEach((c,i)=>{if(isOffCrew(off,c.name))return;out.push({k:"dl|"+g.id+"|"+i,v:c.room||"",tag:c.rank||c.position||""})})})}
   }catch(e){}}
   /* prebook / TA rooms (and anything not on a tab): kept with the night on the Front Desk */
@@ -1668,7 +1670,7 @@ function fdRow(o,isT,day){const P=(o.parts||[]).filter(p=>p.rooms>0);const aoR=f
 /* don't redraw Front Desk under someone typing a room number or note: wait until they leave the box */
 let fdHold=false;const fdTyping=()=>{const a=document.activeElement;return !!(a&&a.closest&&a.closest("#view-front")&&a.matches("input[data-fdrm],textarea[data-fdnotetxt]"))};
 document.addEventListener("focusout",e=>{if(e.target&&e.target.matches&&e.target.matches("input[data-fdrm],textarea[data-fdnotetxt]")&&fdHold)setTimeout(()=>{if(!fdTyping()){fdHold=false;renderFront()}},150)});
-function renderFront(){const box=$("#view-front");if(!box)return;if(fdTyping()){fdHold=true;return}
+function renderFront(){const box=$("#view-front");if(!box)return;if(fdTyping()){fdHold=true;return}fdRenderT++;
   if(!loaded.c||!loaded.m){box.innerHTML=loadingHTML();return}
   const T=fdTonight(),day=frontDay||T,isT=day===T;let all0=[];try{all0=nightArrivals(day)}catch(e){all0=[]}
   /* airline filter: rooms per airline tonight for the chips, then only the picked airlines below */
@@ -7698,7 +7700,9 @@ async function dlCheck(initial){const w=dlWatch;if(!w.dir||w.busy||!db||!canWrit
     for(const D of DIRS){try{for await(const h of D.values()){if(h.kind==="directory"&&DLW_SGDIR.test(h.name)){try{for await(const x of h.values())if(x.kind==="file"&&/\.pdf$/i.test(x.name))sgDir.push(x)}catch(e){}continue}}}catch(e){if(D===w.extra&&/NotAllowed|Security|NotFound/i.test(e&&e.name||""))continue;throw e}}
     for(const h of sgDir){if(DLW_OWN.test(h.name))continue;const f=await h.getFile();if(!f.size)continue;const k="sg|"+dlKey(f);if(seen.has(k))continue;if(now-f.lastModified<3000&&!initial)continue;
       seen.add(k);if(sgHave(f))continue;fresh.push(Object.assign(f,{}));sgFromDir.add(f)}
+    const seenN=new Set([...seen].map(k=>String(k).replace(/^sg\|/,"").split("|")[0]));
     for(const D of DIRS){let it;try{it=D.values()}catch(e){continue}try{for await(const h of it){if(h.kind!=="file"||!(DLW_MAIL.test(h.name)||/\.pdf$/i.test(h.name))||DLW_OWN.test(h.name))continue;
+      if(DLW_MAIL.test(h.name)&&seenN.has(h.name))continue; /* an email file is never changed after it's saved: known name = already read */
       const f=await h.getFile();if(!f.size)continue;const k=dlNameKey(f);if(seen.has(k)||seen.has(dlKey(f)))continue;
       if(shared.has(dlSan(k))){seen.add(k);continue} /* read already on another desk */
       if(now-f.lastModified<3000)continue; /* still downloading */
