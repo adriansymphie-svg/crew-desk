@@ -1592,9 +1592,16 @@ function fdMatch(o,q){q=String(q||"").trim().toUpperCase().replace(/\s+/g,"");if
   const hit=f=>{if(!f)return false;const F=String(f).toUpperCase().replace(/\s+/g,"");if(!qn)return F.includes(q);if(fdNum(F)!==qn)return false;return !ql||F.startsWith(ql)};
   return hit(o.flight)||hit(o.out)||(o.wasList||[]).some(w=>hit(w.flight))||(o.parts||[]).some(p=>(p.wasList||[]).some(w=>hit(w.flight)))}
 /* room numbers typed on the Add-ons tab for this flight's add-on crew */
+/* an add-on person belongs to a Front Desk line when the flight matches and, if both have a time, the arrival time matches too:
+   two vouchers on WN 4865 (8:00a, 3 rooms and 3:00p, 2 rooms) are two lines, each with its own crew */
+function aoOnRow(a,p,o){const nf=normFlight(o.flight||"");if(o.id&&o.id===a.id)return true;const f=normFlight((p&&p.arrFlight)||a.arrFlight||"");if(!nf||f!==nf)return false;
+  const ot=hhmm(o.time||"");if(!ot)return true;const ts=[p&&p.arrTime,p&&p.checkInTime,a.arrTime,a.checkInTime].map(x=>hhmm(x||"")).filter(Boolean);
+  if(!ts.length)return true;if(ts.includes(ot))return true;
+  /* no exact time match (the time changed since): still this line, unless another add-on on this flight does match the time exactly */
+  return !AOs().some(b=>!aoIsCx(b)&&b.id!==a.id&&b.airline===a.airline&&(aoNight(b)||b.checkIn)===(aoNight(a)||a.checkIn)&&aoPad(b).concat([{}]).some(q=>normFlight(q.arrFlight||b.arrFlight||"")===nf&&[q.arrTime,q.checkInTime,b.arrTime,b.checkInTime].map(x=>hhmm(x||"")).includes(ot)))}
 function fdAoRooms(o,day){if(!(o.parts||[]).some(p=>p.kind==="Add-on"&&p.rooms>0))return [];const nf=normFlight(o.flight);
   const out=[];AOs().filter(a=>!aoIsCx(a)&&a.airline===o.airline&&aoNight(a)===day).forEach(a=>{
-    aoPad(a).forEach(p=>{const f=normFlight(p.arrFlight||a.arrFlight||"");if((o.id&&o.id===a.id)||(nf&&f===nf)){const r=String(p.room||"").trim();out.push({room:r,name:p.name||"",pos:p.position||p.rank||p.pos||"",id:a.id})}})});
+    aoPad(a).forEach(p=>{if(aoOnRow(a,p,o)){const r=String(p.room||"").trim();out.push({room:r,name:p.name||"",pos:p.position||p.rank||p.pos||"",id:a.id})}})});
   return out}
 /* live flight status: opens the flight on FlightAware (airline ICAO code + number) */
 const FA_ICAO={UA:"UAL",WN:"SWA",AS:"ASA",QR:"QTR",WS:"WJA","5X":"UPS",AZ:"ITY",AA:"AAL",DL:"DAL",B6:"JBU",NK:"NKS",F9:"FFT",AC:"ACA"};
@@ -1648,8 +1655,8 @@ function fdSlots(o,day){const nf=normFlight(o.flight||""),out=[];if(!nf&&!o.id)r
   const pick=(L,fl,tm)=>{const m=L.filter(x=>normFlight(fl(x)||"")===nf);const e=m.filter(x=>(tm(x)||"")===t);return e.length?e:m};
   const kinds=new Set((o.parts||[]).filter(p=>p.rooms>0).map(p=>p.kind));
   /* add-on crew: each person on the add-on is a room */
-  if(kinds.has("Add-on"))AOs().filter(a=>!aoIsCx(a)&&alN0(a.airline)===alN0(o.airline)&&aoNight(a)===day).forEach(a=>{aoPad(a).forEach((p,i)=>{const f=normFlight(p.arrFlight||a.arrFlight||"");
-    if((o.id&&o.id===a.id)||(nf&&f===nf))out.push({k:"ao|"+a.id+"|"+i,v:String(p.room||""),tag:p.name?aoBare(p.name).split(" ")[0]:"Add-on"})})});
+  if(kinds.has("Add-on"))AOs().filter(a=>!aoIsCx(a)&&alN0(a.airline)===alN0(o.airline)&&aoNight(a)===day).forEach(a=>{aoPad(a).forEach((p,i)=>{
+    if(aoOnRow(a,p,o))out.push({k:"ao|"+a.id+"|"+i,v:String(p.room||""),tag:p.name?aoBare(p.name).split(" ")[0]:"Add-on"})})});
   if(kinds.has("Scheduled")){try{
     if(alN0(o.airline)==="United"){pick(fdM("ua"+day,()=>uaLines(day)).sched,x=>x.flight,x=>x.arrival).forEach(x=>out.push({k:"ua|"+x.key+"|"+x.i,v:x.room||""}))}
     else if(o.airline==="Southwest"){pick(fdM("wn"+day,()=>swGroups(day)).groups.filter(g=>g.kind!=="ao"),g=>g.flight,g=>g.atHotel).forEach(g=>{for(let i=0;i<g.n;i++)out.push({k:"wn|"+g.key+"|"+i,v:(g.rooms||[])[i]||""})})}
