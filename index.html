@@ -1431,7 +1431,7 @@ function nightArrivals(day){
   const near=changes.filter(c=>vch(c)&&!chgTwin(c)&&(chgNight(c)===day||c.checkIn===day||(c.was&&wasNight(c)===day)));
   const finalV=new Set(supersede(near).map(c=>c.id));
   /* the same voucher for the same night logged twice (e.g. once as "United", once as "United Airlines"): only the newest counts */
-  const vSkip=new Set();{const G=new Map();changes.forEach(c=>{if(!vch(c)||!c.voucher||isCx(c))return;const k=[String(c.voucher).trim().toUpperCase(),chgNight(c)||c.checkIn||"",c.nightOf||""].join("|");(G.get(k)||G.set(k,[]).get(k)).push(c)});
+  const vSkip=new Set();{const G=new Map();changes.forEach(c=>{if(!vch(c)||!c.voucher||isCx(c))return;const w=c.was||{};const k=[String(c.voucher).trim().toUpperCase(),chgNight(c)||c.checkIn||"",c.nightOf||"",normFlight(c.flight||""),c.arrival||"",normFlight(w.flight||""),w.arrival||"",+c.rooms||1].join("|");(G.get(k)||G.set(k,[]).get(k)).push(c)});
     G.forEach(L=>{if(L.length<2)return;L.sort((x,y)=>String(y.receivedAt||"").localeCompare(String(x.receivedAt||"")));L.slice(1).forEach(c=>vSkip.add(c.id))})}
   changes.slice().sort((x,y)=>String(x.receivedAt||"").localeCompare(String(y.receivedAt||""))).forEach(c=>{
     if(chgTwin(c)||vSkip.has(c.id))return;if(vch(c)&&!finalV.has(c.id))return;
