@@ -2697,7 +2697,7 @@ function dailyGroupHTML(g,day,editable,selKey){
     ${g.id?`<div class="k-foot"><span class="k-meta">${esc(g.fileName||"")}${g.bookingRef?" · Ref "+esc(g.bookingRef):""} · uploaded ${fmtStamp(g.uploadedAt)}</span>${editable?dgActs(g,day,sk,k):""}<button type="button" class="btn small" data-dgedit="${esc(g.id)}" ${canWrite?"":"disabled"}>Edit crew &amp; times</button><button type="button" class="k-edit" data-dgdel="${esc(g.id)}">Delete</button></div>${editable?dgPanel(g,sk):""}`:""}
   </article>`;
 }
-function renderDaily(airline){keepFocus(()=>renderDailyNow(airline))}
+function renderDaily(airline){const y=window.scrollY;keepFocus(()=>renderDailyNow(airline));if(Math.abs(window.scrollY-y)>2)window.scrollTo(0,y)}
 function renderDailyNow(airline){
   const box=$("#view-"+tabKey(airline));if(!box)return;
   const day=dailyDay[airline]||(dailyDay[airline]=TODAY());
@@ -3076,7 +3076,7 @@ function view(){if(KIOSK)return "front";const h=(location.hash||"").slice(1);ret
 /* Keep the cursor (and anything half-typed) in the same box when the page redraws,
    e.g. after a room number saves and the next box already has focus. */
 function focusKey(el){if(!el||el===document.body)return null;
-  for(const a of ["id","data-room","data-cef","data-ceg","data-gsel","data-ddayin","data-aoroom","data-aoconf","data-aof","data-aop","data-aoc","data-aosel","data-dirshow","data-ns","data-uar","data-uaby","data-enin","data-swr","data-swpick","data-apir","data-apivan","data-apidayin"]){const v=el.getAttribute&&el.getAttribute(a);if(v)return a==="id"?"#"+CSS.escape(v):`[${a}="${CSS.escape(v)}"]`}
+  for(const a of ["id","data-room","data-cef","data-ceg","data-gsel","data-ddayin","data-aoroom","data-aoconf","data-aof","data-aop","data-aoc","data-aosel","data-dirshow","data-ns","data-uar","data-uaby","data-enin","data-swr","data-swpick","data-apir","data-fdrm","data-apivan","data-apidayin"]){const v=el.getAttribute&&el.getAttribute(a);if(v)return a==="id"?"#"+CSS.escape(v):`[${a}="${CSS.escape(v)}"]`}
   return null}
 function keepFocus(fn){
   const el=document.activeElement;const key=focusKey(el);
@@ -3088,7 +3088,12 @@ function keepFocus(fn){
 }
 document.addEventListener("input",ev=>{if(ev.target&&ev.target.dataset)ev.target.dataset.dirty="1"},true);
 document.addEventListener("change",ev=>{if(ev.target&&ev.target.dataset)delete ev.target.dataset.dirty},true);
-function renderAll(){keepFocus(renderAllNow)}
+/* never redraw under someone typing in a box (room numbers, confirmation numbers, notes): wait until they leave it.
+   And keep the page where it was, so a redraw never jumps back to the top. */
+const TYPE_SEL="input.room-in,input[data-room],input[data-uar],input[data-swr],input[data-apir],input[data-fdrm],input[data-aoroom],input[data-aoconf],input.conf-in,textarea";
+let raHold=false;const raTyping=()=>{const a=document.activeElement;return !!(a&&a.matches&&a.matches(TYPE_SEL))};
+document.addEventListener("focusout",e=>{if(raHold&&e.target&&e.target.matches&&e.target.matches(TYPE_SEL))setTimeout(()=>{if(raHold&&!raTyping()){raHold=false;renderAll()}},150)});
+function renderAll(){if(raTyping()){raHold=true;return}const y=window.scrollY;keepFocus(renderAllNow);if(Math.abs(window.scrollY-y)>2)window.scrollTo(0,y)}
 function renderAllNow(){
   const v=view();try{newBadges()}catch(e){}
   VIEWS.forEach(x=>{$("#view-"+x).hidden=x!==v;document.querySelector(`nav a[data-view="${x}"]`).toggleAttribute("aria-current",x===v);if(x===v)document.querySelector(`nav a[data-view="${x}"]`).setAttribute("aria-current","page")});
