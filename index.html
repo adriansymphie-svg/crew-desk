@@ -880,6 +880,7 @@ tr.fd-ns td:not(.fd-notes){opacity:.6}
 .kiosk nav.tabs,.kiosk #bk-save,.kiosk label[for=bk-file],.kiosk #bk-last,.kiosk [data-rmopen],.kiosk .fd-ci,.kiosk .fd-tab:not(.fd-other) thead th:first-child,.kiosk #fab,.kiosk .fd-addnote,.kiosk [data-fdnote],.kiosk .fd-ned,.kiosk .offline-tag{display:none!important}.kiosk .fd-stayrm input{pointer-events:none;background:transparent!important;border-color:transparent!important}.kiosk .fd-stayrm.empty{display:none}.kiosk .fd-aolink{pointer-events:none;color:inherit;text-decoration:none}.kiosk #fd-q{font-size:20px;padding:14px 16px}.kiosk .fd-chg{margin:14px 0;border:2px solid #e6b800;background:#fffbea;border-radius:12px;padding:12px 14px}.kiosk .fd-chg h3{margin:0 0 8px;font-size:16px}.kiosk .fd-chg table{width:100%;border-collapse:collapse;font-size:14px}.kiosk .fd-chg td,.kiosk .fd-chg th{padding:6px 8px;border-top:1px solid #f0e2a8;text-align:left}.kiosk .fd-chg .none{color:#2f7a3a;font-weight:700}
 #sync-box .in{max-height:calc(100vh - 40px);overflow-y:auto;overscroll-behavior:contain}
 .fd-rms{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:4px;font-size:13px}.fd-rm{width:64px;padding:3px 5px;border:1px solid #b8c3d6;border-radius:6px;font:inherit;font-weight:700;text-align:center}.fd-rm.empty{background:#fff8e1;border-color:#e6b800}.fd-rmn{font-size:11px;color:var(--muted);margin-left:2px}.fd-rmro{font-size:14px;margin-bottom:4px}
+input.dup{border-color:#c62828!important;background:#fdecea!important;outline:2px solid #c62828}
 .fd-t{white-space:nowrap;font-weight:700}.fd-t .ea-rel{display:block;margin-top:2px}.fd-f{font-size:15px}.fd-n{font-weight:700;text-align:center}.fd-was{font-size:12px;color:var(--muted);margin-top:2px}.fd-notes{font-size:12.5px;color:var(--muted)}.fd-aolink{display:block;color:inherit;text-decoration:none;border-radius:8px;margin:-3px -5px;padding:3px 5px}.fd-aolink:hover{background:#fff3e6;outline:1px solid #f3c79b}td>.fd-aolink{display:inline-block;margin:0;padding:0}
 .ao-flash{animation:aoflash 2.4s ease}@keyframes aoflash{0%,60%{box-shadow:0 0 0 3px #f08c1e}100%{box-shadow:none}}
 .fd-rooms{margin-bottom:3px;color:var(--ink)}.fd-ppl{list-style:none;max-width:300px;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:2px;font-size:13px}.fd-ppl li{display:flex;justify-content:space-between;gap:12px}.fd-ppl i{color:var(--muted);font-style:normal;font-size:11px}.fd-ppl b{font-size:14px;white-space:nowrap}.fd-ppl em{color:var(--muted);white-space:nowrap}.fd-rooms b{font-size:15px}
@@ -1605,6 +1606,32 @@ document.addEventListener("change",e=>{const t=e.target;if(t&&t.dataset&&t.datas
    (United / Southwest / Alaska / UPS / WestJet tab, Qatar / ITA crew list, Add-ons tab), and what's typed there shows here. ---- */
 /* each tab's list is built once per Front Desk refresh, not once per crew line */
 let fdMemo={t:0,m:new Map()};const fdM=(k,f)=>{if(fdMemo.t!==fdRenderT){fdMemo={t:fdRenderT,m:new Map()}}if(!fdMemo.m.has(k))fdMemo.m.set(k,f());return fdMemo.m.get(k)};let fdRenderT=0;
+
+/* ---- one room, one crew: a room number already used on the same night can't be typed again (any tab) ---- */
+const rmNorm=v=>String(v||"").trim().toUpperCase().replace(/^0+(?=\d)/,"");
+function roomUses(day){const U=[];const put=(v,where)=>{const n=rmNorm(v);if(n)U.push({n,where})};
+  try{const d=uaDoc(day);Object.entries(d.sched||{}).forEach(([k,a])=>(a||[]).forEach(v=>put(v,"United "+String(k).split("|")[0])));(d.pb||[]).forEach(v=>put(v,"United prebook"));(d.ao||[]).forEach(v=>put(v,"United add-on"))}catch(e){}
+  try{Object.entries(swDoc(day).rooms||{}).forEach(([k,a])=>(a||[]).forEach(v=>put(v,"Southwest "+String(k).split("|")[0])))}catch(e){}
+  try{Object.keys(API_HUB).forEach(al=>Object.entries(apiDoc(al,day).rooms||{}).forEach(([k,a])=>(a||[]).forEach(v=>put(v,API_HUB[al].short+" "+String(k).split("|")[0]))))}catch(e){}
+  try{dedupeDailies(dailies).filter(g=>groupNight(g)===day).forEach(g=>(g.crew||[]).forEach(c=>put(c.room,g.airline.replace(/ Airways$/,"")+" "+(g.flight||""))))}catch(e){}
+  try{AOs().filter(a=>!aoIsCx(a)&&aoNight(a)===day).forEach(a=>aoPad(a).forEach(p=>put(p.room,"add-on "+(p.name?aoBare(p.name):a.arrFlight||""))))}catch(e){}
+  try{Object.entries(fdDoc(day).rooms||{}).forEach(([k,a])=>(a||[]).forEach(v=>put(v,"Front Desk "+String(k).split("|")[1])))}catch(e){}
+  return U}
+/* which night a room box belongs to */
+function roomBoxDay(t){const d=t.dataset||{};
+  if(d.fdrm)return d.fdrmday||"";
+  if(d.uar)return uaDay||TODAY();
+  if(d.swr)return swDay||TODAY();
+  if(d.apir){const al=d.apir.split("|")[0];return (typeof apiDay!=="undefined"&&apiDay[al])||TODAY()}
+  if(d.room){const g=dailies.find(x=>x.id===String(d.room).split(":")[0]);return g?groupNight(g):""}
+  if(d.aoroom){const a=AOs().find(x=>x.id===String(d.aoroom).split(":")[0]);return a?(aoNight(a)||a.checkIn||""):""}
+  return ""}
+document.addEventListener("change",e=>{const t=e.target;if(!t||!t.matches||!t.matches("input[data-fdrm],input[data-uar],input[data-swr],input[data-apir],input[data-room],input[data-aoroom]"))return;
+  if(t.dataset.fdrm&&t.dataset.fdrm.startsWith("st|"))return; /* a multi-night stay keeps its room on every night */
+  const v=rmNorm(t.value);if(!v||v===rmNorm(t.defaultValue))return;const day=roomBoxDay(t);if(!day)return;
+  const hit=roomUses(day).find(u=>u.n===v);if(!hit)return;
+  e.stopImmediatePropagation();t.value=t.defaultValue;t.classList.add("dup");setTimeout(()=>t.classList.remove("dup"),2500);
+  toast(`Room ${v} is already used on ${fmtDay(day)} (${hit.where.trim()}). Not saved.`);try{t.focus();t.select()}catch(x){}},true);
 function fdSlots(o,day){const nf=normFlight(o.flight||""),out=[];if(!nf&&!o.id)return out;const t=o.time||"";
   const pick=(L,fl,tm)=>{const m=L.filter(x=>normFlight(fl(x)||"")===nf);const e=m.filter(x=>(tm(x)||"")===t);return e.length?e:m};
   const kinds=new Set((o.parts||[]).filter(p=>p.rooms>0).map(p=>p.kind));
