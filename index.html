@@ -1641,7 +1641,8 @@ async function fdRmSave(k,day,v){v=String(v||"").trim();const [t,...rest]=k.spli
   renderFront()}
 document.addEventListener("change",e=>{const t=e.target;if(!t||!t.dataset||!t.dataset.fdrm)return;fdRmSave(t.dataset.fdrm,t.dataset.fdday,t.value)});
 /* Enter moves to the next room box */
-document.addEventListener("keydown",e=>{const t=e.target;if(e.key!=="Enter"||!t||!t.dataset||!t.dataset.fdrm)return;e.preventDefault();const all=[...document.querySelectorAll("[data-fdrm]")];const n=all[all.indexOf(t)+1];t.blur();if(n)setTimeout(()=>n.focus(),60)});
+document.addEventListener("keydown",e=>{const t=e.target;if(e.key!=="Enter"||!t||!t.dataset||!t.dataset.fdrm)return;e.preventDefault();const all=[...document.querySelectorAll("[data-fdrm]")];const n=all[all.indexOf(t)+1];const nk=n&&n.dataset.fdrm;
+  if(n)n.focus();else t.blur();/* the next box again after the save redraws the page */if(nk)setTimeout(()=>{const x=document.querySelector(`[data-fdrm="${CSS.escape(nk)}"]`);if(x&&document.activeElement!==x)x.focus()},400)});
 function fdRow(o,isT,day){const P=(o.parts||[]).filter(p=>p.rooms>0);const aoR=fdAoRooms(o,day);const typed=aoR.filter(x=>x.room);
   const ck=o.airline+"|"+normFlight(o.flight||"")+"|"+(o.time||"");const ci=(fdDoc(day).checked||{})[ck];
   const aoIds=[...new Set(aoR.map(x=>x.id).filter(Boolean))];
@@ -1664,7 +1665,10 @@ function fdRow(o,isT,day){const P=(o.parts||[]).filter(p=>p.rooms>0);const aoR=f
     <td class="fd-n">${o.rooms}</td>
     <td>${o.out?esc(o.out):"–"}${o.outTime?` <span class="sub" style="margin:0">${esc(fmtTime(o.outTime))}</span>`:""}</td>
     <td class="fd-notes">${fdSlotsHTML(o,day)}${o.nightOf?`<div class="fd-nightw">${fdNight(o)}</div>`:""}${aoR.length?aoLink(aoR.some(x=>x.name)?`<div class="fd-rooms"><span class="ea-kind k-addon">Add-on crew</span><ul class="fd-ppl">${aoR.filter(x=>x.name||x.room).map(x=>`<li><span>${esc(x.name||"Crew")}${x.pos?` <i>${esc(x.pos)}</i>`:""}</span>${x.room?`<b>Rm ${esc(x.room)}</b>`:`<em>no room yet</em>`}</li>`).join("")}</ul></div>`:aoR.length?`<div class="fd-rooms"><span class="ea-kind k-addon">Add-on room${typed.length==1?"":"s"}</span> ${typed.length?typed.map(x=>`<b title="${esc(x.name)}">${esc(x.room)}</b>`).join(", "):"<i>not assigned yet</i>"}${(()=>{const want=P.filter(p=>p.kind==="Add-on").reduce((t,p)=>t+p.rooms,0),left=want-typed.length;return typed.length&&left>0?` <span>· ${left} not assigned</span>`:""})()}</div>`:""):""}${notes.length?`<div>${notes.map(esc).join(" · ")}</div>`:""}${noteH}</td></tr>`}
-function renderFront(){const box=$("#view-front");if(!box)return;
+/* don't redraw Front Desk under someone typing a room number or note: wait until they leave the box */
+let fdHold=false;const fdTyping=()=>{const a=document.activeElement;return !!(a&&a.closest&&a.closest("#view-front")&&a.matches("input[data-fdrm],textarea[data-fdnotetxt]"))};
+document.addEventListener("focusout",e=>{if(e.target&&e.target.matches&&e.target.matches("input[data-fdrm],textarea[data-fdnotetxt]")&&fdHold)setTimeout(()=>{if(!fdTyping()){fdHold=false;renderFront()}},150)});
+function renderFront(){const box=$("#view-front");if(!box)return;if(fdTyping()){fdHold=true;return}
   if(!loaded.c||!loaded.m){box.innerHTML=loadingHTML();return}
   const T=fdTonight(),day=frontDay||T,isT=day===T;let all0=[];try{all0=nightArrivals(day)}catch(e){all0=[]}
   /* airline filter: rooms per airline tonight for the chips, then only the picked airlines below */
