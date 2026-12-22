@@ -5332,7 +5332,8 @@ function openStickers(k,o){o=o||{};const st=stkNext(k);stkState={k,start:st,coun
 function stkQrItems(day,al){al=al||"Qatar Airways";let G=[];try{G=dedupeDailies(dailies).filter(g=>g.airline===al&&groupNight(g)===day&&!dgCancel(g,day,g.uploadedAt||g._mod))}catch(e){}
   return G.flatMap(g=>{let off=null;try{off=crewOffFor(g)}catch(e){}const crew=(g.crew||[]).filter(c=>c&&c.name&&!(off&&isOffCrew(off,c.name)));
     const P=crew.length?crew.map(c=>String(c.rank||"").toUpperCase().trim()):Array.from({length:+g.rooms||1},()=>"");
-    return P.map(r=>({flight:g.flight||"",pos:r.slice(0,4),wake:g.wakeUp||"",pick:g.pickup||"",qr:true,noPick:true,crewUrl:al==="ITA Airways"?QRT_AL.az.url:QRT_AL.qr.url}))})}
+    /* Qatar / ITA stickers: no position printed */
+    return P.map(r=>({flight:g.flight||"",pos:"",wake:g.wakeUp||"",pick:g.pickup||"",qr:true,noPick:true,crewUrl:al==="ITA Airways"?QRT_AL.az.url:QRT_AL.qr.url}))})}
 function stkCrewItems(day,inclAo,k,inclPb){if(k==="qr")return stkQrItems(day);if(k==="az")return stkQrItems(day,"ITA Airways");if((k||"sw")==="ua")return stkUaItems(day,inclAo,inclPb!==false);
   let G=[];try{G=swGroups(day).groups}catch(e){}
   return G.filter(g=>!g.taBlock&&(inclAo||g.kind!=="ao")).flatMap(g=>(g.pos&&g.pos.length?g.pos:Array.from({length:g.n},()=>"")).map(p=>({flight:g.kind==="ao"?"":g.flight||"",pos:p||"",pick:g.pick||"",pickDate:swPickDate(g),ao:g.kind==="ao"})))}
