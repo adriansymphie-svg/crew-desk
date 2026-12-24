@@ -1442,7 +1442,9 @@ function nightArrivals(day){
   const mvSkip=new Set();{const G=new Map();changes.forEach(c=>{if(vch(c)||isCx(c)||!STAY_TYPES.has(c.type)||chgTwin(c)||vSkip.has(c.id))return;const w=c.was||{};if(!w.flight||(normFlight(w.flight)===normFlight(c.flight)&&(!w.arrival||w.arrival===c.arrival)))return;
       const k=[c.airline,chgNight(c)||c.checkIn||"",normFlight(w.flight),w.arrival||"",normFlight(c.flight),c.arrival||""].join("|");(G.get(k)||G.set(k,[]).get(k)).push(c)});
     const em=c=>c.emailId||String(c.receivedAt||"").slice(0,16);G.forEach(L=>{const ems=[...new Set(L.map(em))];if(ems.length<2)return;const last=L.slice().sort((x,y)=>String(y.receivedAt||"").localeCompare(String(x.receivedAt||"")))[0];L.forEach(c=>{if(em(c)!==em(last))mvSkip.add(c.id)})})}
-  changes.slice().sort((x,y)=>String(x.receivedAt||"").localeCompare(String(y.receivedAt||""))).forEach(c=>{
+  /* within one email, rooms moving to another flight go first, then time changes that stay on the same flight (47 6:15p → 47 6:50p), so the room that stays isn't the one handed to the other flight */
+  const sameFl=c=>{const w=c.was||{};return w.flight&&normFlight(w.flight)===normFlight(c.flight||"")?1:0};
+  changes.slice().sort((x,y)=>String(x.receivedAt||"").localeCompare(String(y.receivedAt||""))||sameFl(x)-sameFl(y)).forEach(c=>{
     if(chgTwin(c)||vSkip.has(c.id)||mvSkip.has(c.id))return;if(vch(c)&&!finalV.has(c.id))return;
     const w=c.was||{},n=+c.rooms||1,onNight=chgNight(c)===day&&(!c.checkIn||c.checkIn===day),wasOn=c.was&&wasNight(c)===day&&(!w.checkIn||w.checkIn===day);
     if(!onNight&&!wasOn)return;
@@ -1457,7 +1459,7 @@ function nightArrivals(day){
     /* a move can only bring the rooms the old flight still had: UA 537 had 2, so however many times "537 → 1587" is logged, 1587 gets at most 2 */
     let moveN=n;const mvKinds=[];if(wasOn){const L=Array.isArray(w.legs)&&w.legs.length>1?w.legs:(w.flight?[w]:[]);let got=0,known=L.length>0;
       L.forEach(l=>{const want=L.length>1?(+l.rooms||1):(+w.rooms&&+w.rooms<n?+w.rooms:n);take.last=[];const t=take(fk(c.airline,l.flight),want,kind);if(t===null)known=false;else{got+=t;(take.last||[]).forEach(x=>mvKinds.push(x))}});
-      if(known&&!isCx(c)&&STAY_TYPES.has(c.type)&&normFlight(w.flight||"")!==normFlight(c.flight||"")){const extra=Math.max(0,n-(+w.rooms&&+w.rooms<n?+w.rooms:n));moveN=got+extra;if(moveN<=0)return}
+      if(known&&!isCx(c)&&STAY_TYPES.has(c.type)&&normFlight(w.flight||"")!==normFlight(c.flight||"")){/* the rooms a move brings are the ones United's email names, even when the schedule on file shows fewer on the old flight (it can be out of date): repeats are already caught as copies of the same email */}
       /* the old flight remembers where its rooms went ("1 room moved to UA 1587") */
       if(STAY_TYPES.has(c.type)&&!isCx(c)&&onNight&&w.flight&&normFlight(w.flight)!==normFlight(c.flight)){const src=by.get(fk(c.airline,w.flight));if(src){src.movedTo=src.movedTo||[];const e=src.movedTo.find(x=>x.flight===c.flight);if(e)e.rooms+=moveN;else src.movedTo.push({flight:c.flight,time:c.arrival,rooms:moveN})}}}
     if(isCx(c)||!STAY_TYPES.has(c.type)){if(!c.was)take(fk(c.airline,c.flight),n,kind);return}
