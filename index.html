@@ -1986,7 +1986,7 @@ async function aoFromChange(c){if(!db||!canWrite){toast("Sign in to save");retur
   const ci=(String(c.notes||"").match(/hotel check-in (\d{1,2}:\d{2})/i)||[])[1]||"";
   const d={airline:c.airline,rooms:n,people,checkIn:chgNight(c)||c.checkIn||"",checkOut:c.checkOut||"",arrFlight:c.flight||"",arrTime:c.arrival||"",checkInTime:ci,
     depFlight:c.depFlight||"",depTime:c.depTime||"",pickup:c.pickup||"",ref:isTrip?v.replace(/^Trip\s*/i,"Trip "):v,refLabel:isTrip?"Trip ID":v?"Voucher":"",
-    conf:aoConfOf(c),acceptedBy:aoAcceptedName(c),rate,crewGroup:c.crew||"",notes:"Made from the Change Log",nightOf:c.nightOf||"",stayNote:c.nightOf?String(c.notes||"").slice(0,200):"",createdAt:new Date().toISOString(),createdBy:myId||""};
+    conf:aoConfOf(c)||confNotes(c),acceptedBy:aoAcceptedName(c),rate,crewGroup:c.crew||"",notes:"Made from the Change Log",nightOf:c.nightOf||"",stayNote:c.nightOf?String(c.notes||"").slice(0,200):"",createdAt:new Date().toISOString(),createdBy:myId||""};
   try{const r=await db.collection("addons").add(d);toast("Add-on created on the Add-ons tab");
     /* remember it was made, so deleting the add-on later doesn't bring it back */
     if(c.id&&!c.aoMade){try{await db.doc("changes/"+c.id).update({aoMade:d.createdAt});c.aoMade=d.createdAt}catch(e){}}
@@ -2022,6 +2022,27 @@ async function apiAoCleanup(){if(apiAoCleaned||!db||!canWrite||!loaded.c||!loade
       await db.doc("addons/"+a.id).delete();n++}catch(e){}}
   if(n){toast(`Removed ${n} ${n==1?"card":"cards"} from the Add-ons tab that weren’t add-ons (UPS / Alaska: cancellations or “Single = Per Contract”)`);renderAll()}}
 setTimeout(()=>{const t=setInterval(()=>{if(apiAoCleaned){clearInterval(t);return}apiAoCleanup()},5000)},8000);
+/* clean-up: a Southwest card made from a REVISE that named rooms of an open block, whose people are all already named on that block
+   for the same night, is a double: removed (only if nobody typed a room / res. conf or charged a card on it) */
+let aoBlockDupCleaned=false;
+async function aoBlockDupCleanup(){if(aoBlockDupCleaned||!db||!canWrite||!loaded.ao)return;aoBlockDupCleaned=true;let n=0;
+  for(const a of AOs().slice()){try{if(aoIsBlock(a)||aoIsCx(a)||!a.oldVersion||!(a.oldVersion.open>0))continue;if(aoPad(a).some(p=>p&&(p.room||p.resConf))||a.cardChargedAt)continue;
+    const named=aoPad(a).filter(p=>p&&p.name);if(!named.length)continue;const nt=aoNight(a);
+    const blk=AOs().find(b=>b.id!==a.id&&b.airline===a.airline&&aoIsBlock(b)&&!aoIsCx(b)&&aoCovers(b,nt)&&named.every(p=>aoPad(b).some(q=>q&&q.name&&aoSamePerson(q,p))));
+    if(!blk)continue;await db.doc("addons/"+a.id).delete();n++}catch(e){}}
+  if(n){toast(`Removed ${n} add-on card${n==1?"":"s"} whose crew ${n==1?"is":"are"} already named on the open block`);renderAll()}}
+setTimeout(()=>{const t=setInterval(()=>{if(aoBlockDupCleaned){clearInterval(t);return}aoBlockDupCleanup()},5000)},9000);
+/* one-time fix: a card where a REVISE was added on top instead of replacing ("Old Version: DOE JOHN" → new ROE RICHARD, but both
+   are on the card and the rooms went 1 → 2): the old-version names come off again and the room count goes back. Only names nobody typed a room / conf for. */
+let aoRevFixDone=false;
+async function aoRevAddFix(){if(aoRevFixDone||!db||!canWrite||!loaded.ao)return;aoRevFixDone=true;let n=0;
+  for(const a of AOs().slice()){try{const ov=a.oldVersion;if(aoIsCx(a)||aoIsBlock(a)||!ov||!ov.fromPdf||ov.open>0||!(ov.people||[]).length||!/revise/i.test(a.fileName||""))continue;
+    const P=aoPad(a);const old=P.map((p,i)=>({p,i})).filter(x=>x.p&&x.p.name&&ov.people.some(nm=>aoSamePerson(x.p,{name:nm})));if(!old.length)continue;
+    const rooms=Math.max(+a.rooms||1,P.length);if(rooms!==(+ov.rooms||1)+old.length)continue; /* only the exact "added instead of replaced" case */
+    if(old.some(x=>x.p.room||x.p.resConf))continue;const others=P.filter((p,i)=>!old.some(x=>x.i===i)&&p&&p.name);if(!others.length)continue;
+    const keep=P.filter((p,i)=>!old.some(x=>x.i===i));await db.doc("addons/"+a.id).update({people:keep.slice(0,+ov.rooms||1),rooms:+ov.rooms||1});n++}catch(e){}}
+  if(n){toast(`Fixed ${n} revised add-on${n==1?"":"s"}: the replaced name${n==1?" was":"s were"} taken off`);renderAll()}}
+setTimeout(()=>{const t=setInterval(()=>{if(aoRevFixDone){clearInterval(t);return}aoRevAddFix()},5000)},10000);
 async function aoAutoSweep(){if(!db||!canWrite||!loaded.c||!loaded.ao)return;
   /* a batch of emails keeps landing while a sweep runs: don't drop those, sweep again when this one ends */
   if(aoAutoRun){aoAutoSweep.again=true;return}aoAutoRun=true;aoAutoSweep.again=false;
@@ -5351,7 +5372,7 @@ function closeStickers(){stkState=null;const b=$("#stk-ovl");if(b)b.remove()}
 /* United: scheduled crews (pick-up from the schedule), prebook crews and add-ons. Pilots CA / FO, flight attendants A, B, C… */
 function stkUaItems(day,inclAo,inclPb){const out=stkUaItems0(day,inclAo,inclPb);
   /* United stickers: no van time; no flight on prebook / add-on crews; never "FAKE" or "DUTY" (pilots read those as real flights) */
-  return out.map(it=>Object.assign({},it,{pick:"",pickDate:"",noPick:true,flight:it.pb||it.ao||/^(UA\s*)?(FAKE|DUTY|FLT|DH|DEADHEAD)\b/i.test(String(it.flight||"").trim())?"":it.flight}))}
+  return out.map(it=>Object.assign({},it,{pick:"",pickDate:"",noPick:true,flight:it.pb||it.ao||/^(UA\s*)?(FAKE|DUTY|FLT|DH|DEADHEAD|TDY|TRAINING|CREW)\b/i.test(String(it.flight||"").trim())?"":it.flight}))}
 function stkUaItems0(day,inclAo,inclPb){let L;try{L=uaLines(day)}catch(e){return []}const out=[];
   const posOf=(i,n,pil)=>pil?(i===0?"CA":"FO"):n===1?"D":("ABCDEFGH"[i]||"");
   const pdate=(pk,co,dt)=>{if(!pk)return "";const d=co||SCHED.addDays(day,1);return dt&&hhmm(pk)>hhmm(dt)?SCHED.addDays(d,-1):d};
@@ -7012,6 +7033,26 @@ function dupOf(d,messageId,subject){
 function staleOf(rec){if(!rec||!rec.messageId||/^<?paste-/.test(rec.messageId))return [];const keep=new Set(rec.items.map(it=>it.dup&&it.dup.id).filter(Boolean));
   if(!rec.items.some(it=>!it.dup))return [];const keepB=new Set(rec.items.map(it=>it.dup&&it.dup.id?chgBody(it.dup):"").filter(Boolean));
   return changes.filter(c=>c.emailId===rec.messageId&&!keep.has(c.id)&&!keepB.has(chgBody(c)))}
+/* United "CREW VOUCHER" with no flight table (a TDY / training pilot voucher): Voucher #, Conf. No, Check-In Date, Room Count,
+   Daily Rate, Pre-Booked, and the stay in the Summary ("TDY PILOT U123456-DOE, JOHN 25JAN-28JAN"). Not pre-booked = an add-on. */
+function uaPlainVoucher(t){t=String(t||"").replace(/\u200a|\u00a0/g," ");if(!/CREW VOUCHER/i.test(t)||!/Voucher\s*#\s*:/i.test(t))return null;
+  const g=re=>((t.match(re)||[])[1]||"").trim();const vno=g(/Voucher\s*#\s*:\s*\|?\s*([A-Z0-9]{8,})/i);const ciS=g(/Check-In Date\s*:\s*\|?\s*(\d{1,2}\/\d{1,2}\/\d{4})/i);if(!vno||!ciS)return null;
+  if(/\bArrival\b[\s\S]{0,200}\bDeparture\b[\s\S]{0,400}\b(NEW|OLD)\b/i.test(t))return null; /* has a flight table: the normal reader handles it */
+  const [mo,da,yr]=ciS.split("/").map(Number);const ci=`${yr}-${pad(mo)}-${pad(da)}`;
+  const conf=g(/Conf\.?\s*No\.?\s*:\s*\|?\s*([^\t|\r\n]+?)\s*(?:\||\t|\r|\n|$)/i);const rooms=+g(/Room Count\s*:\s*\|?\s*(\d+)/i)||1;const rate=g(/Daily Rate\s*:\s*\|?\s*\$?\s*([\d.,]+)/i);
+  const pre=/^y/i.test(g(/Pre-Booked\s*:\s*\|?\s*(\w+)/i));const summ=g(/Summary\s*:\s*\|?\s*([^\r\n|]+)/i);const comment=g(/Hotel Comment\s*:\s*\|?\s*([^\r\n|]+?)\s*(?:\||Billing Address|$)/i);
+  /* the stay: "25JAN-28JAN" in the summary or comment */
+  let co="";const M={JAN:1,FEB:2,MAR:3,APR:4,MAY:5,JUN:6,JUL:7,AUG:8,SEP:9,OCT:10,NOV:11,DEC:12};const sm=(summ+" "+comment).match(/\b(\d{1,2})\s*([A-Z]{3})\s*[-–]\s*(\d{1,2})\s*([A-Z]{3})\b/i);
+  if(sm&&M[sm[4].toUpperCase()]){let y=yr;const m2=M[sm[4].toUpperCase()];if(m2<mo)y++;co=`${y}-${pad(m2)}-${pad(+sm[3])}`;if(co<=ci)co=""}
+  if(!co)co=SCHED.addDays(ci,1);
+  /* the crew member: "U123456-DOE, JOHN" */
+  const cm=(summ+" "+comment).match(/\b[A-Z]?(\d{5,})\s*-\s*([A-Z][A-Z'’ -]+),\s*([A-Z][A-Z'’ -]+?)(?=\s+\d{1,2}[A-Z]{3}|\s+THANK|\s*$)/i);
+  const nm=cm?(cm[3].trim()+" "+cm[2].trim()).toLowerCase().replace(/\b\w/g,c=>c.toUpperCase()):"";
+  const kind=/\bTDY\b/i.test(summ+comment)?"TDY":/\btrain/i.test(summ+comment)?"Training":"";
+  const nights=Math.max(1,Math.round((Date.parse(co)-Date.parse(ci))/864e5));
+  return {prebook:pre,type:pre?"New Booking":"Add-On",flight:kind||"Crew",arrival:"",checkIn:ci,checkOut:co,rooms,voucher:vno,crew:"Pilots",
+    crewList:nm?[{name:nm+(cm?` (${cm[1]})`:""),rank:""}]:[],depFlight:"",depTime:"",
+    notes:[conf?"Conf "+conf:"",rate?"Rate $"+rate:"",summ,nights>1?`${nights} nights, out ${fmtDay(co)}`:""].filter(Boolean).join(" · ")}}
 async function claudeEmail(e,text,airline){
   if(!sample)throw new Error("This email isn’t in a format the page knows, and the offline version can’t send it to Claude to read. Log it by hand with “+ Log change”, or import it in the online Crew Desk.");
   const prompt=`You read airline emails sent to a hotel crew desk and pull out every crew room change.
@@ -7136,6 +7177,7 @@ async function importEml(file){
     if(qb.length){airline="Qatar Airways";items=qb.map(qatarBookingChange)}
     else
     if(qb.length){}else if(v){items=vs.flatMap(v=>{const pb=/prebook|pre-book/i.test(v.meta.conf||"");return EML.voucherChanges(v,code(airline)==="··"?"":code(airline)).map(x=>({prebook:pb,type:x.type,flight:x.flight,crew:x.crew,rooms:x.rooms,checkIn:x.checkIn,checkOut:x.checkOut,arrival:x.arrival,voucher:x.voucher,notes:x.notes,was:x.old,depFlight:x.depFlight||"",depTime:x.depTime||"",overview:!!x.overview,nightOf:x.nightOf||""}))})}
+    else if(uaPlainVoucher(e.text||"")||uaPlainVoucher(e.html?htmlText(e.html):"")){airline="United";items=[uaPlainVoucher(e.text||"")||uaPlainVoucher(htmlText(e.html))]}
     else if(uaPrebookUse(e.html?htmlText(e.html):e.text)){airline="United";const x=uaPrebookUse(e.html?htmlText(e.html):e.text);delete x.people;delete x.auth;delete x.conf;delete x.rate;delete x.extra;delete x.bought;items=[x]}
     else{let fx=null;for(const at of (e.attachments||[])){if(!at.b64||!(/pdf/i.test(at.type)||/\.pdf$/i.test(at.name||"")))continue;try{fx=await apiFaxFrom(new Blob([aoB64(at.b64)],{type:"application/pdf"}));if(fx)break}catch(x){}}
       if(fx){airline=fx.airline||airline;items=fx.items;rec.source="Fax";if(fx.fax.faxId&&!rec.messageId)rec.messageId="apifax-"+fx.fax.faxId}
@@ -7191,7 +7233,7 @@ async function addImports(only){if(!(only instanceof Set))only=null;
         const doc={airline:r.airline,source:r.source||"Email",type:d.type,flight:d.flight||"",rooms:d.rooms||1,crew:d.crew||"",checkIn:d.checkIn||"",checkOut:d.checkOut||"",arrival:d.arrival||"",
           addon:"",addonQty:0,notes:d.notes||"",pms:false,confirmed:false,prebook:!!d.prebook,voucher:d.voucher||"",emailId:r.messageId||"",emailSubject:(r.subject||"").slice(0,200),
           receivedAt:r.sentAt||new Date().toISOString(),updatedAt:new Date().toISOString(),createdBy:myId||""};
-        if(d.was)doc.was=d.was;if(d.overview)doc.overview=true;
+        if(d.was)doc.was=d.was;if(d.overview)doc.overview=true;if(Array.isArray(d.crewList)&&d.crewList.length)doc.crewList=d.crewList.slice(0,40);
         ["crewSummary","wakeUp","pickup","airportPickup","depFlight","depTime","nightOf"].forEach(k=>{if(d[k])doc[k]=d[k]});if(d.crewList&&d.crewList.length)doc.crewList=d.crewList;
         if(d.crewOff&&d.crewOff.length)doc.crewOff=d.crewOff;if(d.crewOn&&d.crewOn.length&&d.crewOn.length<=Math.max(1,d.crewList.length/2))doc.crewOn=d.crewOn;
         if(d.wasCrew&&d.wasCrew.length)doc.wasCrew=d.wasCrew;
@@ -7548,6 +7590,8 @@ AO.fromApiPdf=lines=>{
   const card=num.length>=12?{number:num,cvv:g(/CVV\s+(\d{3,4})\b/),exp:g(/Expiration Date\s*\(?\s*MM\s*\/\s*YY\s*\)?\s*(\d{1,2}\s*\/\s*\d{2,4})/).replace(/\s/g,"")}:null;
   const shared={airline,action:aoName(action),ref:g(/PO #:\s*(\S+)/),refLabel:"PO #",tracking:g(/Tracking ID:\s*(\S+)/),bookingId:g(/Booking ID:\s*(\S+)/),service:g(/Service Type:\s*([^\n]+)/),
     station:(lines.slice(0,4).find(l=>/^[A-Z]{3}$/.test(l))||""),acceptedBy,agentNotes:agent,
+    hotel:(()=>{const T=lines.join("\n");if(/hyatt\s+regency\s+houston/i.test(T))return "Hyatt Regency Houston";
+      const m=T.match(/\b((?:Marriott|Hilton|Holiday Inn|Sheraton|Westin|Embassy Suites|Courtyard|Hampton Inn|Crowne Plaza|DoubleTree|Omni|Four Points|Hyatt|La Quinta|Best Western|Residence Inn|Springhill|Fairfield)[A-Za-z .'-]{0,30}?)(?=\s+For inquires|\n|$)/i);return m?m[1].trim():""})(),
     revise:lines.some(l=>/^REVISE( ROOM)? REQUEST$/i.test(l)),openSlots:lines.filter(l=>/AD_HOC_OPEN$/i.test(l)).length,
     oldPeople:(()=>{const oi=lines.findIndex(l=>/^Old Version Of Booking$/i.test(l));if(oi<0)return [];const out=[];for(const l of lines.slice(oi+1)){if(/^(Rate Information|AGENT NOTES)$/i.test(l))break;const m=l.match(AO_OLD);if(m)out.push({name:aoName(m[3]),empId:m[2]})}return out})(),
     /* the "Old Version Of Booking" block of a REVISE: dates and names before the change, so the card can show what moved */
@@ -7588,7 +7632,11 @@ AO.fromVoucherRows=rows=>{
       ref:voucher,refLabel:"Voucher",conf,acceptedBy:aoName((confParse(conf)||{}).name||conf.replace(/^\d+\s*[-–]\s*/,"").replace(/pre-?book/i,"")),auth,rooms:Math.max(rooms,(confParse(conf)||{}).n||0),
       rate:L(rs,/^daily\s*rate:?$/i).replace(/[$\s]/g,""),checkIn:n0.arr.date||EML.isoDate(L(rs,/^check-?in\s*date:?$/i)),checkInTime:"",arrTime:n0.arr.time||"",
       checkOut:n0.dep.date||"",checkOutTime:"",arrFlight:aoFlt("UA",n0.arr.flight),depFlight:aoFlt("UA",n0.dep.flight),depTime:n0.dep.time||"",
-      crewGroup:n0.org||"",summary:L(rs,/^summary:?$/i),comment:/see flight information/i.test(comment)?"":comment,people:[],card:null,source:"United voucher"}});
+      crewGroup:n0.org||"",summary:L(rs,/^summary:?$/i),comment:/see flight information/i.test(comment)?"":comment,people:[],card:null,source:"United voucher",
+      /* no flight table (TDY / training pilot voucher): the crew member, stay and label come from the summary */
+      ...(()=>{if(vr.length)return {};const pv=uaPlainVoucher(rows.map(r=>r.join("\t")).join("\n"));if(!pv)return {};const c0=(pv.crewList||[])[0];
+        return {checkOut:pv.checkOut,arrFlight:pv.flight,crewGroup:"Pilots",acceptedBy:confParse(conf)?aoName(confParse(conf).name):aoName(conf.split(/[-–]/)[0]),
+          people:c0?[{name:c0.name.replace(/\s*\(\d+\)\s*/,""),empId:(c0.name.match(/\((\d+)\)/)||[])[1]||"",room:"",base:"",rank:""}]:[]}})()}});
 };
 const aoB64=b=>{const bin=atob(String(b).replace(/[^A-Za-z0-9+/=]/g,""));const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u};
 /* API faxes (Alaska, UPS, WestJet…): a New Room Request is an add-on; a Revise Room Request is an add-on only for the
@@ -7678,8 +7726,20 @@ async function aoHandleFiles(files){files=[...(files||[])];if(!files.length)retu
   {const ex=[];for(const f of files)ex.push(...await expandMail(f));files=ex}
   aoStage={busy:`Reading ${files.length} file${files.length==1?"":"s"}…`};renderAddons();
   const items=[],errors=[];
+  /* add-room vouchers first, then revises in order (Revise (7) before Revise (8)), so each revise changes what came before it */
+  const vOrd=f=>{const n=f.name||"";const k=/revise/i.test(n)?1:/retransmit/i.test(n)?2:0;const m=n.match(/\((\d+)\)/);return [k,m?+m[1]:0]};
+  files=files.slice().sort((a,b)=>{const x=vOrd(a),y=vOrd(b);return x[0]-y[0]||x[1]-y[1]});
   for(const f of files){try{(await aoReadFile(f)).forEach(d=>{d.fileName=f.name;
+      /* a voucher for another hotel (e.g. "Marriott South Airport") is never added here */
+      if(d.hotel&&!/hyatt\s+regency\s+houston/i.test(d.hotel)){const m=`${f.name} is for ${d.hotel}, not the Hyatt Regency Houston. Not added.`;if(!errors.includes(m))errors.push(m);return}
       const same=!d.prebook&&d.ref&&items.find(x=>!x.d.prebook&&x.d.airline===d.airline&&x.d.ref===d.ref);
+      /* a REVISE in the same batch replaces: the old names it lists come off, the new names go on (Doe → Roe), the room count stays */
+      if(same&&d.revise&&d.oldPeople&&d.oldPeople.length){const keepRooms=Math.max(+same.d.rooms||1,aoPad(same.d).length);
+        const P=aoPad(same.d).map(p=>Object.assign({},p)).filter(p=>!(p&&p.name&&d.oldPeople.some(o=>aoSamePerson(p,o))));
+        (d.people||[]).filter(p=>p&&p.name&&!P.some(q=>q&&q.name&&aoSamePerson(q,p))).forEach(p=>{const i=P.findIndex(q=>!q||!q.name);if(i>=0)P[i]=Object.assign({},P[i],p);else P.push(p)});
+        while(P.length<keepRooms)P.push({name:"",empId:"",room:"",base:""});
+        const keep=Object.assign({},same.d);same.d=aoMerge(same.d,Object.assign({},d,{people:[]}));same.d.people=P;same.d.rooms=Math.max(keepRooms,P.filter(p=>p&&p.name).length);
+        ['checkIn','checkInTime','checkOut','checkOutTime','arrFlight','depFlight','rate'].forEach(k=>{if(d[k])same.d[k]=d[k]});same.d.revise=true;same.d.oldVersion=d.oldVersion||keep.oldVersion;same.d.oldPeople=[];return}
       if(same){same.d=aoMerge(same.d,d);return}
       items.push({d,dup:!!aoDup(d),sel:!d.prebook})})}
     catch(e){errors.push((e&&e.message)||("Couldn’t read "+f.name))}}
@@ -7690,7 +7750,13 @@ async function aoHandleFiles(files){files=[...(files||[])];if(!files.length)retu
   items.forEach(it=>{const d=it.d;if(it.already||!(d.oldPeople&&d.oldPeople.length))return;
     const plan=aoPlanRename(d.airline,aoNight(d),d.oldPeople,d.people,"");if(plan.length){it.rename=plan;it.dup=false}
     else if(d.nameOnly){it.sel=false;it.note="No add-on on file has these crew names, so there’s nothing to update. This change can go on the Change Log."}});
-  items.forEach(it=>{if(it.already||it.rename||it.d.nameOnly)return;const b=aoFindBlock(it.d);if(!b)return;const open=aoOpenIdx(b).length;
+  items.forEach(it=>{const d=it.d;const ov=d.oldVersion;if(it.already||!d.revise||!ov||!(ov.open>0))return;const named=(d.people||[]).filter(p=>p&&p.name);if(!named.length)return;const n=aoNight(d);
+    const B=(addons||[]).filter(a=>a.airline===d.airline&&!aoIsCx(a)&&aoIsBlock(a)&&aoCovers(a,n));if(!B.length)return;
+    const has=B.find(a=>named.every(p=>aoPad(a).some(q=>q&&q.name&&aoSamePerson(q,p))));
+    if(has){it.already=true;it.sel=false;it.note=`Already on the open block: ${named.map(p=>aoBare(p.name)).join(", ")} ${named.length==1?"is":"are"} named on the ${d.airline} block for this night.`;return}
+    const b=aoFindBlock(d)||B.filter(a=>aoOpenIdx(a).length).sort((x,y)=>Math.abs(Math.max(+x.rooms||1,aoPad(x).length)-ov.rooms)-Math.abs(Math.max(+y.rooms||1,aoPad(y).length)-ov.rooms))[0];
+    if(b)it.fill={id:b.id,open:aoOpenIdx(b).length,rooms:Math.max(+b.rooms||1,aoPad(b).length),ref:b.ref||"",l4:aoL4(b)}});
+  items.forEach(it=>{if(it.already||it.rename||it.fill||it.d.nameOnly)return;const b=aoFindBlock(it.d);if(!b)return;const open=aoOpenIdx(b).length;
     it.fill={id:b.id,open,rooms:Math.max(+b.rooms||1,aoPad(b).length),ref:b.ref||"",l4:aoL4(b)};it.dup=(b.fills||[]).some(f=>f.ref&&f.ref===it.d.ref)});
   aoStage={items,errors};
   const first=items.filter(x=>!x.d.prebook).map(x=>aoNight(x.d)).filter(Boolean).sort()[0];if(first){aoDay=first;aoMode="day"}
@@ -7889,7 +7955,7 @@ async function aoSaveStage(){if(!aoStage||!aoStage.items||!db)return;let a=0,u=0
 /* ---- view ---- */
 const AO_EYE=`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
 const AO_EYE_OFF=`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.6 3.5"/><path d="M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7c1.9 0 3.6-.6 5-1.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M3 3l18 18"/></svg>`;
-/* card as typed into Reserve: type code + number + space + MM/YY, e.g. "MC5555444433331111 07/26" */
+/* card as typed into Reserve: type code + number + space + MM/YY, e.g. "MC<card number> 07/26" */
 function aoCardType(n){n=String(n||"").replace(/\D/g,"");if(/^3[47]/.test(n))return "AX";if(/^4/.test(n))return "VS";
   if(/^(5[1-5]|2(2[2-9][1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720))/.test(n))return "MC";if(/^(6011|65|64[4-9]|622)/.test(n))return "DS";
   if(/^(30[0-5]|36|38|39)/.test(n))return "DC";if(/^35/.test(n))return "JC";return ""}
