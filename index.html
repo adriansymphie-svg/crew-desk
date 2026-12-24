@@ -3907,14 +3907,17 @@ function uaLines(day){
           let k=0;for(const l of left){if(k>=n)break;Object.assign(l,{flight:h.flight,was:r.flight,arrival:h.arrival||l.arrival,dep:h.depFlight||l.dep,moved:true});k++}
           for(;k<n;k++)over.push({h,flight:h.flight,was:r.flight,arrival:h.arrival||""})}
         else if(h.arrival&&STAY_TYPES.has(h.type)){if(left.length)left.forEach(l=>{l.arrival=h.arrival;if(h.depFlight)l.dep=h.depFlight});else for(let k=0;k<n;k++)over.push({h,flight:r.flight,was:"",arrival:h.arrival})}});
-      L.forEach((l,j)=>{const i=off+j;sched.push({key,i,flight:l.flight,was:l.was,arrival:l.arrival,depFlight:l.dep,pickup:uaPickup(r),room:rooms[i]||"",changed:x.status==="changed",checkOut:r.checkOut||"",depTime:r.depTime||"",pos:r.position||""})});
+      const crew=key+"|"+normFlight(r.depFlight||"");
+      L.forEach((l,j)=>{const i=off+j;sched.push({key,crew,i,flight:l.flight,was:l.was,arrival:l.arrival,depFlight:l.dep,pickup:uaPickup(r),room:rooms[i]||"",changed:x.status==="changed",checkOut:r.checkOut||"",depTime:r.depTime||"",pos:r.position||""})});
       over.forEach((l,k)=>{const kk="mv:"+l.h.id;const rr=(d.sched||{})[kk]||[];const i=over.slice(0,k).filter(z=>z.h.id===l.h.id).length;
-        sched.push({key:kk,i,flight:l.flight,was:l.was,arrival:l.arrival,depFlight:l.h.depFlight||r.depFlight,pickup:"",room:rr[i]||"",changed:true,checkOut:l.h.checkOut||r.checkOut||"",depTime:l.h.depTime||"",pos:r.position||""})})});
+        sched.push({key:kk,crew,i,flight:l.flight,was:l.was,arrival:l.arrival,depFlight:l.h.depFlight||r.depFlight,pickup:"",room:rr[i]||"",changed:true,checkOut:l.h.checkOut||r.checkOut||"",depTime:l.h.depTime||"",pos:r.position||""})})});
 
     rc.extra.filter(c=>!c._isNew).forEach(c=>{const key="c:"+c.id;const rooms=(d.sched||{})[key]||[];
-      for(let i=0;i<(+c.rooms||1);i++)sched.push({key,i,flight:c.flight||"",arrival:c.arrival,depFlight:c.depFlight||"",pickup:c.pickup?hhmm(c.pickup):"",room:rooms[i]||"",added:true,type:c.type,checkOut:c.checkOut||"",depTime:c.depTime||"",pos:c.crew||""})});
+      for(let i=0;i<(+c.rooms||1);i++)sched.push({key,crew:key,i,flight:c.flight||"",arrival:c.arrival,depFlight:c.depFlight||"",pickup:c.pickup?hhmm(c.pickup):"",room:rooms[i]||"",added:true,type:c.type,checkOut:c.checkOut||"",depTime:c.depTime||"",pos:c.crew||""})});
   }
-  sched.sort((a,b)=>uaSortT(a.arrival).localeCompare(uaSortT(b.arrival))||String(a.flight).localeCompare(String(b.flight))||a.i-b.i);
+  /* a scheduled crew stays together even after changes split it (492 → 396 and 462; 1747 and DUTY): its lines sit side by side, at the crew's earliest arrival */
+  {const gT=new Map();sched.forEach(x=>{const t=uaSortT(x.arrival),c=x.crew||x.key;if(!gT.has(c)||t<gT.get(c))gT.set(c,t)});
+    sched.sort((a,b)=>{const ca=a.crew||a.key,cb=b.crew||b.key;return gT.get(ca).localeCompare(gT.get(cb))||String(ca).localeCompare(String(cb))||uaSortT(a.arrival).localeCompare(uaSortT(b.arrival))||String(a.flight).localeCompare(String(b.flight))||a.i-b.i})}
   const held=rc&&rc.pbHeld!=null?rc.pbHeld:0;
   const pbN=Math.max(held,(d.pb||[]).length)+(uaMore[day+":pb"]||0);
   const pb=Array.from({length:pbN},(_,i)=>({i,room:(d.pb||[])[i]||""}));
@@ -4022,13 +4025,16 @@ async function uaSheetPdf(kinds,day,custom){const pTime=milTime,fmtTime=milTime,
   const Lx=custom?null:uaLines(day);const fillR=!!printOpts.rooms;
   const sheets=custom?custom.slice():[];kinds=custom?[]:kinds;
   if(kinds.includes("sched")){const pilots=Lx.m&&(Lx.m.rows||[]).every(r=>!r.position||/pilot/i.test(r.position));
-    sheets.push({kind:"sched",title:pilots?"PILOT":"SCHEDULED",lines:Lx.sched.map(x=>({flight:x.flight,room:x.room,was:x.was&&normFlight(x.was)!==normFlight(x.flight)?x.was:"",grp:[normFlight(x.flight||""),x.arrival||"",normFlight(x.was||""),normFlight(x.depFlight||"")].join("|")}))})}
+    sheets.push({kind:"sched",title:pilots?"PILOT":"SCHEDULED",lines:Lx.sched.map(x=>({flight:x.flight,room:x.room,was:x.was&&normFlight(x.was)!==normFlight(x.flight)?x.was:"",grp:x.crew||x.key}))})}
   if(kinds.includes("pb"))sheets.push({kind:"pb",title:"Prebook",lines:Lx.pb.map(x=>({room:x.room}))});
   /* add-ons: each confirmation (Adrian - 2, London - 1…) gets its own sheet */
   if(kinds.includes("ao")){Lx.vouchers.forEach(v=>{const nm=v.a?String(v.a.acceptedBy||"").trim():aoAcceptedName(v.c);const cf=confParse(v.a?v.a.conf||"":aoConfOf(v.c));
       sheets.push({kind:"ao",title:"Add Ons:"+(nm?"  "+nm+(cf&&cf.n?" - "+cf.n:""):""),lines:v.lines.map(x=>({room:x.room}))})});
     if(Lx.ao.length)sheets.push({kind:"ao",title:"Add Ons:"+(String(Lx.d.aoBy||"").trim()?"  "+String(Lx.d.aoBy).trim():""),lines:Lx.ao.map(x=>({room:x.room}))})}
   for(const sh of sheets){
+    /* a crew never splits across two pages: if it doesn't fit at the bottom, the rest of that page is left blank and it starts on the next */
+    if(sh.lines.some(l=>l&&l.grp)){const out=[];let k=0;while(k<sh.lines.length){const g=sh.lines[k]&&sh.lines[k].grp;let e=k+1;if(g)while(e<sh.lines.length&&sh.lines[e]&&sh.lines[e].grp===g)e++;
+      const len=e-k,at=out.length%PER;if(g&&at&&at+len>PER&&len<=PER)while(out.length%PER)out.push(null);for(let q=k;q<e;q++)out.push(sh.lines[q]);k=e}sh.lines=out}
     const pages=Math.max(1,Math.ceil(sh.lines.length/PER));
     for(let p=0;p<pages;p++){
       const pg=doc.addPage([W,H]);let y=H-M;
@@ -4050,7 +4056,7 @@ async function uaSheetPdf(kinds,day,custom){const pTime=milTime,fmtTime=milTime,
       y=top-hh;
       const lines=sh.lines.slice(p*PER,(p+1)*PER);
       /* each crew's lines share a band (shaded / white, taking turns) with a thick line between crews, so a pilot signs on their own crew's line */
-      const gIdx=[];{let g=-1,prev=null;sh.lines.forEach((l,k)=>{const key=l.grp||l.flight||"";if(!l.grp&&!l.flight){gIdx[k]=-1;return}if(key!==prev){g++;prev=key}gIdx[k]=g})}
+      const gIdx=[];{let g=-1,prev=null;sh.lines.forEach((l,k)=>{if(!l){gIdx[k]=-1;return}const key=l.grp||l.flight||"";if(!l.grp&&!l.flight){gIdx[k]=-1;return}if(key!==prev){g++;prev=key}gIdx[k]=g})}
       for(let r=0;r<PER;r++){const ln=lines[r];const gi=gIdx[p*PER+r];
         if(ln&&gi>=0&&gi%2===1)pg.drawRectangle({x:x0,y:y-RH+.5,width:tw2,height:RH-1,color:L.rgb(.86,.91,.98)});
         if(ln){x=x0;
