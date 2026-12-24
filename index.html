@@ -1513,7 +1513,16 @@ function mvPlan(day,capOf){
       const g=Math.min(x.l.n,Math.max(0,left));left-=g;allow.set(x.c.id+"|"+f,g)})})});
   return {skip,allow,drop,legsOf};
 }
-function nightArrivals(day){
+/* a night's arrivals are reused for a few seconds (typing a flight number redraws the page on every key and looks at ten nights):
+   any new, removed or replaced data starts them over, and so does any edit (renderAll) */
+const naC=new Map();const naSig=()=>[changes.length,manifests.length,dailies.length,(addons||[]).length,(typeof uasheets!=="undefined"&&uasheets?uasheets.length:0)].join("|");
+function nightArrivals(day){const sig=naSig(),now=Date.now(),e=naC.get(day);
+  if(e&&e.c===changes&&e.m===manifests&&e.d===dailies&&e.a===addons&&e.sig===sig&&now-e.at<20000)return e.r.slice();
+  const r=nightArrivals0(day);naC.set(day,{c:changes,m:manifests,d:dailies,a:addons,sig,at:now,r});return r.slice()}
+/* when someone clicks into the flight search, the nights around this one are worked out ahead, one at a time, so the first search is quick too */
+document.addEventListener("focusin",e=>{if(!e.target||e.target.id!=="fd-q")return;const base=frontDay||fdTonight();let k=-2;
+  const step=()=>{if(k>7)return;const kk=k++;if(kk){try{nightArrivals(SCHED.addDays(base,kk))}catch(x){}}setTimeout(step,30)};setTimeout(step,50)});
+function nightArrivals0(day){
   /* every arrival tonight by flight, before the early-window filter, so changes can move rooms between flights */
   const by=new Map();const fk=(al,f)=>(/^united/i.test(al||"")?"United":al)+"|"+(normFlight(f)||String(f||"").toUpperCase());
   /* each flight keeps its rooms split by where they come from (scheduled / add-on / prebook), so a mixed flight can say which is which */
@@ -3314,7 +3323,7 @@ document.addEventListener("change",ev=>{if(ev.target&&ev.target.dataset)delete e
 const TYPE_SEL="input.room-in,input[data-room],input[data-uar],input[data-swr],input[data-apir],input[data-fdrm],input[data-aoroom],input[data-aoconf],input.conf-in,textarea";
 let raHold=false;const raTyping=()=>{const a=document.activeElement;return !!(a&&a.matches&&a.matches(TYPE_SEL))};
 document.addEventListener("focusout",e=>{if(raHold&&e.target&&e.target.matches&&e.target.matches(TYPE_SEL))setTimeout(()=>{if(raHold&&!raTyping()){raHold=false;renderAll()}},150)});
-function renderAll(){if(raTyping()){raHold=true;return}const y=window.scrollY;keepFocus(renderAllNow);if(Math.abs(window.scrollY-y)>2)window.scrollTo(0,y)}
+function renderAll(){naC.clear();if(raTyping()){raHold=true;return}const y=window.scrollY;keepFocus(renderAllNow);if(Math.abs(window.scrollY-y)>2)window.scrollTo(0,y)}
 function renderAllNow(){
   const v=view();try{newBadges()}catch(e){}
   VIEWS.forEach(x=>{$("#view-"+x).hidden=x!==v;document.querySelector(`nav a[data-view="${x}"]`).toggleAttribute("aria-current",x===v);if(x===v)document.querySelector(`nav a[data-view="${x}"]`).setAttribute("aria-current","page")});
