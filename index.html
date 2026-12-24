@@ -4022,7 +4022,7 @@ async function uaSheetPdf(kinds,day,custom){const pTime=milTime,fmtTime=milTime,
   const Lx=custom?null:uaLines(day);const fillR=!!printOpts.rooms;
   const sheets=custom?custom.slice():[];kinds=custom?[]:kinds;
   if(kinds.includes("sched")){const pilots=Lx.m&&(Lx.m.rows||[]).every(r=>!r.position||/pilot/i.test(r.position));
-    sheets.push({kind:"sched",title:pilots?"PILOT":"SCHEDULED",lines:Lx.sched.map(x=>({flight:x.flight,room:x.room,was:x.was&&normFlight(x.was)!==normFlight(x.flight)?x.was:""}))})}
+    sheets.push({kind:"sched",title:pilots?"PILOT":"SCHEDULED",lines:Lx.sched.map(x=>({flight:x.flight,room:x.room,was:x.was&&normFlight(x.was)!==normFlight(x.flight)?x.was:"",grp:[normFlight(x.flight||""),x.arrival||"",normFlight(x.was||""),normFlight(x.depFlight||"")].join("|")}))})}
   if(kinds.includes("pb"))sheets.push({kind:"pb",title:"Prebook",lines:Lx.pb.map(x=>({room:x.room}))});
   /* add-ons: each confirmation (Adrian - 2, London - 1…) gets its own sheet */
   if(kinds.includes("ao")){Lx.vouchers.forEach(v=>{const nm=v.a?String(v.a.acceptedBy||"").trim():aoAcceptedName(v.c);const cf=confParse(v.a?v.a.conf||"":aoConfOf(v.c));
@@ -4049,7 +4049,10 @@ async function uaSheetPdf(kinds,day,custom){const pTime=milTime,fmtTime=milTime,
       let x=x0;cols.forEach(c=>{c.h.forEach((t,k)=>{const ww=B.widthOfTextAtSize(t,9.5);pg.drawText(t,{x:x+(c.w-ww)/2,y:top-12-k*11,size:9.5,font:B,color:ink})});x+=c.w});
       y=top-hh;
       const lines=sh.lines.slice(p*PER,(p+1)*PER);
-      for(let r=0;r<PER;r++){const ln=lines[r];
+      /* each crew's lines share a band (shaded / white, taking turns) with a thick line between crews, so a pilot signs on their own crew's line */
+      const gIdx=[];{let g=-1,prev=null;sh.lines.forEach((l,k)=>{const key=l.grp||l.flight||"";if(!l.grp&&!l.flight){gIdx[k]=-1;return}if(key!==prev){g++;prev=key}gIdx[k]=g})}
+      for(let r=0;r<PER;r++){const ln=lines[r];const gi=gIdx[p*PER+r];
+        if(ln&&gi>=0&&gi%2===1)pg.drawRectangle({x:x0,y:y-RH+.5,width:tw2,height:RH-1,color:L.rgb(.86,.91,.98)});
         if(ln){x=x0;
           if(ln.flight){const f=String(ln.flight).replace(/^UA\s*/,"");
             if(ln.was){const wv="was "+String(ln.was).replace(/^UA\s*/,"");pg.drawText(fit(f,HB,11,cols[0].w-8),{x:x+5,y:y-RH+9,size:11,font:HB,color:blue});
@@ -4059,7 +4062,7 @@ async function uaSheetPdf(kinds,day,custom){const pTime=milTime,fmtTime=milTime,
           cell(1,ln.arr?fmtTime(ln.arr):"",10);
           if((sh.fillRooms!=null?sh.fillRooms:fillR)&&ln.room)cell(2,ln.room);
           cell(3,ln.name,9.5);cell(4,ln.emp,10);cell(5,ln.out?String(ln.out).replace(/^UA\s*/,""):"",11)}
-        y-=RH;pg.drawLine({start:{x:x0,y},end:{x:x0+tw2,y},thickness:.6,color:ink})}
+        y-=RH;{const gn=gIdx[p*PER+r+1];const edge=ln&&gi>=0&&gn!=null&&gn>=0&&gn!==gi&&r<PER-1;pg.drawLine({start:{x:x0,y},end:{x:x0+tw2,y},thickness:edge?2.2:.6,color:ink})}}
       pg.drawRectangle({x:x0,y,width:tw2,height:top-y,borderColor:ink,borderWidth:1.2});
       pg.drawLine({start:{x:x0,y:top-hh},end:{x:x0+tw2,y:top-hh},thickness:1,color:ink});
       x=x0;cols.slice(0,-1).forEach(c=>{x+=c.w;pg.drawLine({start:{x,y:top},end:{x,y},thickness:.8,color:ink})});
