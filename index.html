@@ -2026,11 +2026,16 @@ setTimeout(()=>{const t=setInterval(()=>{if(apiAoCleaned){clearInterval(t);retur
    for the same night, is a double: removed (only if nobody typed a room / res. conf or charged a card on it) */
 let aoBlockDupCleaned=false;
 async function aoBlockDupCleanup(){if(aoBlockDupCleaned||!db||!canWrite||!loaded.ao)return;aoBlockDupCleaned=true;let n=0;
-  for(const a of AOs().slice()){try{if(aoIsBlock(a)||aoIsCx(a)||!a.oldVersion||!(a.oldVersion.open>0))continue;if(aoPad(a).some(p=>p&&(p.room||p.resConf))||a.cardChargedAt)continue;
+  for(const a of AOs().slice()){try{if(aoIsBlock(a)||aoIsCx(a)||!a.oldVersion||!(a.oldVersion.open>0))continue;if(a.cardChargedAt)continue;
     const named=aoPad(a).filter(p=>p&&p.name);if(!named.length)continue;const nt=aoNight(a);
     const blk=AOs().find(b=>b.id!==a.id&&b.airline===a.airline&&aoIsBlock(b)&&!aoIsCx(b)&&aoCovers(b,nt)&&named.every(p=>aoPad(b).some(q=>q&&q.name&&aoSamePerson(q,p))));
-    if(!blk)continue;await db.doc("addons/"+a.id).delete();n++}catch(e){}}
-  if(n){toast(`Removed ${n} add-on card${n==1?"":"s"} whose crew ${n==1?"is":"are"} already named on the open block`);renderAll()}}
+    if(!blk)continue;
+    /* a room / res. conf typed on the extra card moves to the same person on the block (only into a blank box, never over a different number) */
+    const BP=aoPad(blk).map(q=>Object.assign({},q));let moved=false,clash=false;
+    named.forEach(p=>{const q=BP.find(x=>x&&x.name&&aoSamePerson(x,p));if(!q)return;["room","resConf"].forEach(k=>{const v=String(p[k]||"").trim();if(!v)return;const w=String(q[k]||"").trim();if(!w){q[k]=v;moved=true}else if(w!==v)clash=true})});
+    if(clash)continue;if(moved)await db.doc("addons/"+blk.id).update({people:BP});
+    await db.doc("addons/"+a.id).delete();n++}catch(e){}}
+  if(n){toast(`Removed ${n} add-on card${n==1?"":"s"} whose crew ${n==1?"is":"are"} already named on the open block (any room / conf # typed was moved to the block)`);renderAll()}}
 setTimeout(()=>{const t=setInterval(()=>{if(aoBlockDupCleaned){clearInterval(t);return}aoBlockDupCleanup()},5000)},9000);
 /* one-time fix: a card where a REVISE was added on top instead of replacing ("Old Version: DOE JOHN" → new ROE RICHARD, but both
    are on the card and the rooms went 1 → 2): the old-version names come off again and the room count goes back. Only names nobody typed a room / conf for. */
