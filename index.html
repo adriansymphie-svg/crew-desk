@@ -1818,8 +1818,9 @@ function fdSlots(o,day){const nf=normFlight(o.flight||""),out=[];if(!nf&&!o.id)r
   return out}
 function fdSlotsHTML(o,day,aoShown){const S=fdSlots(o,day);if(!S.length)return "";const filled=S.filter(x=>x.v).length;
   /* Front Desk view: add-on rooms are already listed with their names in the Add-on crew box, so they aren't repeated here */
-  if(KIOSK&&aoShown){const R=S.filter(x=>x.v&&!/^ao\|/.test(x.k));return R.length?`<div class="fd-rmro">🛏 ${R.map(x=>`<b>${esc(x.v)}</b>`).join(", ")}</div>`:""}
-  if(KIOSK)return filled?`<div class="fd-rmro">🛏 ${S.filter(x=>x.v).map(x=>`<b>${esc(x.v)}</b>`).join(", ")}</div>`:"";
+  /* room numbers are only shown here (typed on the airline tabs and the Add-ons tab); add-on rooms are already listed with their names in the Add-on crew box */
+  if(aoShown){const R=S.filter(x=>x.v&&!/^ao\|/.test(x.k));return R.length?`<div class="fd-rmro">🛏 ${R.map(x=>`<b>${esc(x.v)}</b>`).join(", ")}</div>`:""}
+  return filled?`<div class="fd-rmro">🛏 ${S.filter(x=>x.v).map(x=>`<b>${esc(x.v)}</b>`).join(", ")}</div>`:"";
   return `<div class="fd-rms" title="Room numbers: saved on the airline tab / Add-ons tab too">🛏 ${S.map(x=>`<input type="text" inputmode="numeric" class="fd-rm${x.v?"":" empty"}" data-fdrm="${esc(x.k)}" data-fdrmday="${esc(day)}" value="${esc(x.v)}" placeholder="${x.tag?esc(x.tag):"Room"}" ${canWrite?"":"disabled"}>`).join("")}<span class="fd-rmn">${filled}/${S.length}</span></div>`}
 async function fdRmSave(k,day,v){v=String(v||"").trim();const [t,...rest]=k.split("|");const i=+rest.pop(),key=rest.join("|");
   try{
