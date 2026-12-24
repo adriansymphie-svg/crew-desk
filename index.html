@@ -6525,6 +6525,8 @@ async function handleFile(file){
   if(!file)return;
   stage={file,busy:"Reading "+file.name+"…"};renderStage();
   const n=file.name.toLowerCase();
+  /* the Southwest van company's monthly Hotel Pickup Sheet (654 LIMO) dropped here: saved as the Southwest pick-up times, not read as a schedule */
+  if(/\.pdf$/.test(n)||file.type==="application/pdf"){try{const msg=await limoImport(file);if(msg){stage=null;renderStage();try{renderAll()}catch(e){}return}}catch(e){stage=null;renderStage();toast(writeErr(e));return}}
   try{
     if(/\.(html?|xhtml)$/.test(n)||file.type==="text/html"){
       const buf=await file.arrayBuffer();let html=new TextDecoder("utf-8").decode(buf);if(html.includes("\uFFFD"))html=new TextDecoder("windows-1252").decode(buf);
