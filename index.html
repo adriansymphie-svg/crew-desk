@@ -1402,6 +1402,33 @@ function earlyArrivals(day){
   return nightArrivals(day).filter(o=>inWin(o.time))}
 /* every crew arriving on a hotel night, flight by flight, with its rooms split by where they come from
    (Scheduled / Prebook / TA / Add-on) and what changed. Used by Early Arrivals and the Front Desk tab. */
+/* How United's changes to one scheduled flight add up, shared by the Front Desk tab and the sign-in sheet.
+   United always lists the crew's ORIGINAL flight as "OLD", so when a crew is changed several times each email repeats "OLD 47".
+   The newest email is the crew's current plan: going newest → oldest, each email's lines use up the flight's scheduled rooms,
+   and once they're all used up, older moves were the same crew before their plan changed (UA 47, 2 rooms: the 7:17p email puts
+   one on 47 at 6:50p and one on 2813, so the earlier 47 → 2217 and 47 → 537 are out of date). A time change on the same flight in an
+   older email only updates the time of whoever is still on it. The same move resent in a later email counts once (the latest).
+   A flight that isn't on the schedule on file has nothing to check against, so every move counts. */
+function mvPlan(day,capOf){
+  const vch=c=>c.prebook||isAoChange(c);
+  /* a combined move lists each old flight with its rooms; the same flight twice ("21 + 21") is that flight's rooms added together */
+  const legsOf=c=>{const w=c.was||{};if(!(Array.isArray(w.legs)&&w.legs.length>1))return [{f:normFlight(w.flight||""),n:(+w.rooms&&+w.rooms<(+c.rooms||1)?+w.rooms:(+c.rooms||1))}];
+    const M=new Map();w.legs.forEach(l=>{const f=normFlight(l.flight);M.set(f,(M.get(f)||0)+(+l.rooms||1))});return [...M].map(([f,n])=>({f,n}))};
+  const em=c=>c.emailId||String(c.receivedAt||"").slice(0,16);
+  const L=changes.filter(c=>!vch(c)&&!isCx(c)&&STAY_TYPES.has(c.type)&&c.was&&c.was.flight&&!chgTwin(c)&&wasNight(c)===day&&(!c.was.checkIn||c.was.checkIn===day));
+  const skip=new Set(),allow=new Map(),drop=new Set();
+  {const last=new Map();const K=(c,f)=>[c.airline,f,normFlight(c.flight)].join("|");
+    L.forEach(c=>{if(normFlight(c.flight)===normFlight(c.was.flight))return;legsOf(c).forEach(l=>{const p=last.get(K(c,l.f));if(!p||String(c.receivedAt||"")>=String(p.receivedAt||""))last.set(K(c,l.f),c)})});
+    L.forEach(c=>{if(normFlight(c.flight)===normFlight(c.was.flight))return;if(legsOf(c).every(l=>{const p=last.get(K(c,l.f));return p&&em(p)!==em(c)}))skip.add(c.id)})}
+  const bySrc=new Map();L.forEach(c=>{if(skip.has(c.id))return;legsOf(c).forEach(l=>{if(!l.f)return;const k=c.airline+"|"+l.f;(bySrc.get(k)||bySrc.set(k,[]).get(k)).push({c,l})})});
+  bySrc.forEach((X,k)=>{const al=X[0].c.airline,f=X[0].l.f;const cap=capOf(al,f);if(cap==null)return;
+    const E=new Map();X.forEach(x=>{const e=em(x.c);const g=E.get(e)||E.set(e,{at:"",xs:[]}).get(e);g.xs.push(x);const a=String(x.c.receivedAt||"");if(a>g.at)g.at=a});
+    const es=[...E.values()].sort((a,b)=>b.at.localeCompare(a.at));let left=cap;
+    es.forEach((e,i)=>{e.xs.sort((a,b)=>(normFlight(a.c.flight||"")===f?1:0)-(normFlight(b.c.flight||"")===f?1:0)).forEach(x=>{const same=normFlight(x.c.flight||"")===f;
+      if(same&&i>0){if(left<=0)drop.add(x.c.id);return}
+      const g=Math.min(x.l.n,Math.max(0,left));left-=g;allow.set(x.c.id+"|"+f,g)})})});
+  return {skip,allow,drop,legsOf};
+}
 function nightArrivals(day){
   /* every arrival tonight by flight, before the early-window filter, so changes can move rooms between flights */
   const by=new Map();const fk=(al,f)=>(/^united/i.test(al||"")?"United":al)+"|"+(normFlight(f)||String(f||"").toUpperCase());
@@ -1439,13 +1466,12 @@ function nightArrivals(day){
     G.forEach(L=>{if(L.length<2)return;L.sort((x,y)=>String(y.receivedAt||"").localeCompare(String(x.receivedAt||"")));L.slice(1).forEach(c=>vSkip.add(c.id))})}
   /* the same move (UA 537 → UA 1587) in more than one email is United repeating itself: only the latest email's lines count, so it moves what that email says (1 room), not 1 per email */
   const mvFrom=[];
-  const mvSkip=new Set();{const G=new Map();changes.forEach(c=>{if(vch(c)||isCx(c)||!STAY_TYPES.has(c.type)||chgTwin(c)||vSkip.has(c.id))return;const w=c.was||{};if(!w.flight||(normFlight(w.flight)===normFlight(c.flight)&&(!w.arrival||w.arrival===c.arrival)))return;
-      const k=[c.airline,chgNight(c)||c.checkIn||"",normFlight(w.flight),w.arrival||"",normFlight(c.flight),c.arrival||""].join("|");(G.get(k)||G.set(k,[]).get(k)).push(c)});
-    const em=c=>c.emailId||String(c.receivedAt||"").slice(0,16);G.forEach(L=>{const ems=[...new Set(L.map(em))];if(ems.length<2)return;const last=L.slice().sort((x,y)=>String(y.receivedAt||"").localeCompare(String(x.receivedAt||"")))[0];L.forEach(c=>{if(em(c)!==em(last))mvSkip.add(c.id)})})}
+  /* United's changes to each scheduled flight, read newest first (see mvPlan) */
+  const cap0=new Map([...by].map(([k,o])=>[k,o.rooms]));const plan=mvPlan(day,(al,f)=>{const k=fk(al,f);return cap0.has(k)?cap0.get(k):null});const mvSkip=plan.skip;
   /* within one email, rooms moving to another flight go first, then time changes that stay on the same flight (47 6:15p → 47 6:50p), so the room that stays isn't the one handed to the other flight */
   const sameFl=c=>{const w=c.was||{};return w.flight&&normFlight(w.flight)===normFlight(c.flight||"")?1:0};
   changes.slice().sort((x,y)=>String(x.receivedAt||"").localeCompare(String(y.receivedAt||""))||sameFl(x)-sameFl(y)).forEach(c=>{
-    if(chgTwin(c)||vSkip.has(c.id)||mvSkip.has(c.id))return;if(vch(c)&&!finalV.has(c.id))return;
+    if(chgTwin(c)||vSkip.has(c.id)||mvSkip.has(c.id)||plan.drop.has(c.id))return;if(vch(c)&&!finalV.has(c.id))return;
     const w=c.was||{},n=+c.rooms||1,onNight=chgNight(c)===day&&(!c.checkIn||c.checkIn===day),wasOn=c.was&&wasNight(c)===day&&(!w.checkIn||w.checkIn===day);
     if(!onNight&&!wasOn)return;
     const kind=isAoChange(c)?"Add-on":c.prebook?(/^united/i.test(c.airline||"")||/^UAIAH/i.test(String(c.voucher||""))?"Prebook":"TA"):"Scheduled";
@@ -1458,7 +1484,8 @@ function nightArrivals(day){
         if(!(cur.wasList||[]).some(y=>y.flight===x.flight&&y.time===x.time))cur.wasList=(cur.wasList||[]).concat([x])}return}
     /* a move can only bring the rooms the old flight still had: UA 537 had 2, so however many times "537 → 1587" is logged, 1587 gets at most 2 */
     let moveN=n;const mvKinds=[];if(wasOn){const L=Array.isArray(w.legs)&&w.legs.length>1?w.legs:(w.flight?[w]:[]);let got=0,known=L.length>0;
-      L.forEach(l=>{const want=L.length>1?(+l.rooms||1):(+w.rooms&&+w.rooms<n?+w.rooms:n);take.last=[];const t=take(fk(c.airline,l.flight),want,kind);if(t===null)known=false;else{got+=t;(take.last||[]).forEach(x=>mvKinds.push(x))}});
+      let planned=false,pN=0;const rem=new Map();L.forEach(l=>{let want=L.length>1?(+l.rooms||1):(+w.rooms&&+w.rooms<n?+w.rooms:n);const pk=c.id+"|"+normFlight(l.flight);if(plan.allow.has(pk)){planned=true;if(!rem.has(pk))rem.set(pk,plan.allow.get(pk));want=Math.min(want,rem.get(pk));rem.set(pk,rem.get(pk)-want);pN+=want;if(!want)return}take.last=[];const t=take(fk(c.airline,l.flight),want,kind);if(t===null)known=false;else{got+=t;(take.last||[]).forEach(x=>mvKinds.push(x))}});
+      if(planned){if(pN<=0)return;moveN=pN}
       if(known&&!isCx(c)&&STAY_TYPES.has(c.type)&&normFlight(w.flight||"")!==normFlight(c.flight||"")){/* the rooms a move brings are the ones United's email names, even when the schedule on file shows fewer on the old flight (it can be out of date): repeats are already caught as copies of the same email */}
       /* the old flight remembers where its rooms went ("1 room moved to UA 1587") */
       if(STAY_TYPES.has(c.type)&&!isCx(c)&&onNight&&w.flight&&normFlight(w.flight)!==normFlight(c.flight)){const src=by.get(fk(c.airline,w.flight));if(src){src.movedTo=src.movedTo||[];const e=src.movedTo.find(x=>x.flight===c.flight);if(e)e.rooms+=moveN;else src.movedTo.push({flight:c.flight,time:c.arrival,rooms:moveN})}}}
@@ -1744,7 +1771,7 @@ function fdRow(o,isT,day){const P=(o.parts||[]).filter(p=>p.rooms>0);const aoR=f
     <td>${P.map(p=>{const b=`<span class="ea-kind ${eaCls(p.kind)}">${P.length>1?p.rooms+" ":""}${esc(fdKindLabel(p.kind))}</span>`;return p.kind==="Add-on"?aoLink(b):b}).join(" ")}</td>
     <td class="fd-n">${o.rooms}</td>
     <td>${o.out?esc(o.out):"–"}${o.outTime?` <span class="sub" style="margin:0">${esc(fmtTime(o.outTime))}</span>`:""}</td>
-    <td class="fd-notes">${(()=>{const L=[];was.forEach(w=>{const m=(o.movedFrom||[]).find(x=>x.flight===w.flight&&(!x.time||!w.time||x.time===w.time));const wf=`<b>${esc(w.flight)}${w.time?" "+esc(fmtTime(w.time)):""}</b>`;L.push(m?(m.rooms<o.rooms?`<b>${m.rooms}</b> of these ${o.rooms} rooms moved here from ${wf}`:`${m.rooms==1?"This room":`These ${m.rooms} rooms`} moved here from ${wf}`):`Changed from ${wf}`)});(o.movedTo||[]).forEach(x=>L.push(`<b>${x.rooms}</b> room${x.rooms==1?"":"s"} moved to <b>${esc(x.flight)}${x.time?" "+esc(fmtTime(x.time)):""}</b>`));return L.length?`<div class="fd-chgnote">🔁 ${L.join("<br>🔁 ")}</div>`:""})()}${fdSlotsHTML(o,day)}${o.nightOf?`<div class="fd-nightw">${fdNight(o)}</div>`:""}${aoR.length?aoLink(aoR.some(x=>x.name)?`<div class="fd-rooms"><span class="ea-kind k-addon">Add-on crew</span><ul class="fd-ppl">${aoR.filter(x=>x.name||x.room).map(x=>`<li><span>${esc(x.name||"Crew")}${x.pos?` <i>${esc(x.pos)}</i>`:""}</span>${x.room?`<b>Rm ${esc(x.room)}</b>`:`<em>no room yet</em>`}</li>`).join("")}</ul></div>`:aoR.length?`<div class="fd-rooms"><span class="ea-kind k-addon">Add-on room${typed.length==1?"":"s"}</span> ${typed.length?typed.map(x=>`<b title="${esc(x.name)}">${esc(x.room)}</b>`).join(", "):"<i>not assigned yet</i>"}${(()=>{const want=P.filter(p=>p.kind==="Add-on").reduce((t,p)=>t+p.rooms,0),left=want-typed.length;return typed.length&&left>0?` <span>· ${left} not assigned</span>`:""})()}</div>`:""):""}${notes.length?`<div>${notes.map(esc).join(" · ")}</div>`:""}${noteH}</td></tr>`}
+    <td class="fd-notes">${(()=>{const L=[];was.forEach(w=>{const m=(o.movedFrom||[]).find(x=>x.flight===w.flight&&(!x.time||!w.time||x.time===w.time));const wf=`<b>${esc(w.flight)}${w.time?" "+esc(fmtTime(w.time)):""}</b>`;if(normFlight(w.flight||"")===normFlight(o.flight||"")){L.push(`Landing time changed${w.time?` from <b>${esc(fmtTime(w.time))}</b>`:""}${o.time?` to <b>${esc(fmtTime(o.time))}</b>`:""}`);return}L.push(m?(m.rooms<o.rooms?`<b>${m.rooms}</b> of these ${o.rooms} rooms moved here from ${wf}`:`${m.rooms==1?"This room":`These ${m.rooms} rooms`} moved here from ${wf}`):`Changed from ${wf}`)});(o.movedTo||[]).forEach(x=>L.push(`<b>${x.rooms}</b> room${x.rooms==1?"":"s"} moved to <b>${esc(x.flight)}${x.time?" "+esc(fmtTime(x.time)):""}</b>`));return L.length?`<div class="fd-chgnote">🔁 ${L.join("<br>🔁 ")}</div>`:""})()}${fdSlotsHTML(o,day)}${o.nightOf?`<div class="fd-nightw">${fdNight(o)}</div>`:""}${aoR.length?aoLink(aoR.some(x=>x.name)?`<div class="fd-rooms"><span class="ea-kind k-addon">Add-on crew</span><ul class="fd-ppl">${aoR.filter(x=>x.name||x.room).map(x=>`<li><span>${esc(x.name||"Crew")}${x.pos?` <i>${esc(x.pos)}</i>`:""}</span>${x.room?`<b>Rm ${esc(x.room)}</b>`:`<em>no room yet</em>`}</li>`).join("")}</ul></div>`:aoR.length?`<div class="fd-rooms"><span class="ea-kind k-addon">Add-on room${typed.length==1?"":"s"}</span> ${typed.length?typed.map(x=>`<b title="${esc(x.name)}">${esc(x.room)}</b>`).join(", "):"<i>not assigned yet</i>"}${(()=>{const want=P.filter(p=>p.kind==="Add-on").reduce((t,p)=>t+p.rooms,0),left=want-typed.length;return typed.length&&left>0?` <span>· ${left} not assigned</span>`:""})()}</div>`:""):""}${notes.length?`<div>${notes.map(esc).join(" · ")}</div>`:""}${noteH}</td></tr>`}
 /* don't redraw Front Desk under someone typing a room number or note: wait until they leave the box */
 let fdHold=false;const fdTyping=()=>{const a=document.activeElement;return !!(a&&a.closest&&a.closest("#view-front")&&a.matches("input[data-fdrm],textarea[data-fdnotetxt]"))};
 document.addEventListener("focusout",e=>{if(e.target&&e.target.matches&&e.target.matches("input[data-fdrm],textarea[data-fdnotetxt]")&&fdHold)setTimeout(()=>{if(!fdTyping()){fdHold=false;renderFront()}},150)});
@@ -3855,16 +3882,35 @@ function uaLines(day){
   const m=scheduleFor("United",day),rc=m?reconcile(m,day):null,d=uaDoc(day);
   const sched=[];
   if(rc){const bud=new Map(),kUsed={};
+    /* United's changes to each scheduled flight, read newest first: the same reading as the Front Desk tab (mvPlan) */
+    const capM=new Map();rc.rows.filter(x=>x.status!=="cancelled"&&(x.r.checkIn||day)===day).forEach(x=>{const f=normFlight(x.r.flight||"");capM.set(f,(capM.get(f)||0)+(+x.r.rooms||1))});
+    const plan=mvPlan(day,(al,f)=>/^united/i.test(al||"")&&capM.has(f)?capM.get(f):null);
     rc.rows.filter(x=>x.status!=="cancelled").forEach(x=>{const r=x.r;
       const hits=x.hits.filter(h=>!h.prebook).sort((a,b)=>String(b.receivedAt||"").localeCompare(String(a.receivedAt||"")));
       {const h0=hits.find(h=>!isCx(h));if(h0&&chgNight(h0)&&chgNight(h0)!==day)return}
-      const fc=hits.find(h=>h.flight&&/^[A-Z0-9]{2}\s?\d{1,4}$/i.test(h.flight)&&normFlight(h.flight)!==normFlight(r.flight));
-      const nR=+r.rooms||1,mv=fc?chgMoves(fc,r,nR,bud):0;
-      const ar0=(hits.find(h=>h.arrival)||{}).arrival||r.arrival;
+      /* every move United sends for this flight gets its own line, oldest first: 47 → 2217, 47 → 537, 47 → 2813 each take one room;
+         a time change that stays on the flight (47 6:15p → 6:50p) applies to the rooms still on it. Copies of the same email count once,
+         and the same move resent in a later email counts once (the latest). Rooms United moves beyond what the schedule lists still get a line. */
+      const isFl=f=>f&&(/^[A-Z0-9]{2}\s?\d{1,4}$/i.test(f)||/^DUTY$/i.test(f));const isMv=h=>isFl(h.flight)&&normFlight(h.flight)!==normFlight(r.flight);
+      /* only changes that start from this flight: a room moving here from another flight prints from the flight it left (one line, not two) */
+      const legsOf=h=>{const w=h.was||{};return Array.isArray(w.legs)&&w.legs.length>1?w.legs.map(l=>({f:normFlight(l.flight),n:+l.rooms||1})):[{f:normFlight(w.flight||""),n:+h.rooms||1}]};
+      const myLeg=h=>{if(!h.was)return null;const M=legsOf(h).filter(l=>l.f===normFlight(r.flight));return M.length?{n:M.reduce((t,l)=>t+l.n,0)}:null};
+      const asc=x.hits.filter(h=>!h.prebook&&!isCx(h)&&!chgTwin(h)&&myLeg(h)).sort((a,b)=>String(a.receivedAt||"").localeCompare(String(b.receivedAt||""))||(isMv(a)?0:1)-(isMv(b)?0:1));
+      const em=h=>h.emailId||String(h.receivedAt||"").slice(0,16),mvK=h=>normFlight(h.flight);const lastEm={};asc.forEach(h=>{if(isMv(h))lastEm[mvK(h)]=em(h)});
+      const nR=+r.rooms||1;
       const key=normFlight(r.flight)+"|"+(r.arrival||"");const rooms=(d.sched||{})[key]||[];
       /* two schedule lines can share a flight and arrival (UA 128 5:45a out on 1397 and on 1797): each keeps its own room boxes */
       const off=kUsed[key]||0;kUsed[key]=off+nR;
-      for(let j=0;j<nR;j++){const i=off+j;const m1=j<mv,ar=m1||!fc?ar0:r.arrival;sched.push({key,i,flight:m1?fc.flight:r.flight,was:m1?r.flight:"",arrival:ar,depFlight:r.depFlight,pickup:uaPickup(r),room:rooms[i]||"",changed:x.status==="changed"&&(!fc||m1),checkOut:r.checkOut||"",depTime:r.depTime||"",pos:r.position||""})}});
+      const L=Array.from({length:nR},()=>({flight:r.flight,was:"",arrival:r.arrival,dep:r.depFlight,moved:false}));const over=[];
+      asc.forEach(h=>{if(plan.skip.has(h.id)||plan.drop.has(h.id))return;const pk=h.id+"|"+normFlight(r.flight);const n=plan.allow.has(pk)?plan.allow.get(pk):myLeg(h).n;if(!n)return;const left=L.filter(l=>!l.moved);
+        if(isMv(h)){
+          let k=0;for(const l of left){if(k>=n)break;Object.assign(l,{flight:h.flight,was:r.flight,arrival:h.arrival||l.arrival,dep:h.depFlight||l.dep,moved:true});k++}
+          for(;k<n;k++)over.push({h,flight:h.flight,was:r.flight,arrival:h.arrival||""})}
+        else if(h.arrival&&STAY_TYPES.has(h.type)){if(left.length)left.forEach(l=>{l.arrival=h.arrival;if(h.depFlight)l.dep=h.depFlight});else for(let k=0;k<n;k++)over.push({h,flight:r.flight,was:"",arrival:h.arrival})}});
+      L.forEach((l,j)=>{const i=off+j;sched.push({key,i,flight:l.flight,was:l.was,arrival:l.arrival,depFlight:l.dep,pickup:uaPickup(r),room:rooms[i]||"",changed:x.status==="changed",checkOut:r.checkOut||"",depTime:r.depTime||"",pos:r.position||""})});
+      over.forEach((l,k)=>{const kk="mv:"+l.h.id;const rr=(d.sched||{})[kk]||[];const i=over.slice(0,k).filter(z=>z.h.id===l.h.id).length;
+        sched.push({key:kk,i,flight:l.flight,was:l.was,arrival:l.arrival,depFlight:l.h.depFlight||r.depFlight,pickup:"",room:rr[i]||"",changed:true,checkOut:l.h.checkOut||r.checkOut||"",depTime:l.h.depTime||"",pos:r.position||""})})});
+
     rc.extra.filter(c=>!c._isNew).forEach(c=>{const key="c:"+c.id;const rooms=(d.sched||{})[key]||[];
       for(let i=0;i<(+c.rooms||1);i++)sched.push({key,i,flight:c.flight||"",arrival:c.arrival,depFlight:c.depFlight||"",pickup:c.pickup?hhmm(c.pickup):"",room:rooms[i]||"",added:true,type:c.type,checkOut:c.checkOut||"",depTime:c.depTime||"",pos:c.crew||""})});
   }
