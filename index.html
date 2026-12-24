@@ -2198,6 +2198,26 @@ async function aoRevAddFix(){if(aoRevFixDone||!db||!canWrite||!loaded.ao)return;
     const keep=P.filter((p,i)=>!old.some(x=>x.i===i));await db.doc("addons/"+a.id).update({people:keep.slice(0,+ov.rooms||1),rooms:+ov.rooms||1});n++}catch(e){}}
   if(n){toast(`Fixed ${n} revised add-on${n==1?"":"s"}: the replaced name${n==1?" was":"s were"} taken off`);renderAll()}}
 setTimeout(()=>{const t=setInterval(()=>{if(aoRevFixDone){clearInterval(t);return}aoRevAddFix()},5000)},10000);
+/* a cancellation logged for an add-on's trip / voucher and night (UPS, Alaska: "Cancellation No. cxl" fax for Trip 17713/18) marks that add-on
+   Cancelled, as long as it came in after the add-on was booked, nothing re-booked it after, and it covers the add-on's rooms or names its crew */
+let aoCxBusy=false;
+async function aoCxSweep(){if(aoCxBusy||!db||!canWrite||!loaded.c||!loaded.ao)return;aoCxBusy=true;let n=0;
+  try{for(const a of AOs().slice()){try{if(aoIsCx(a)||aoIsBlock(a)||!a.ref)continue;const tk=x=>aoVKey(x).replace(/^TRIP/,"");const v=tk(a.ref);if(!v)continue;const nt=aoNight(a)||a.checkIn;if(!nt)continue;
+      const since=String(a.srcAt||a.createdAt||"");const mine=c=>!chgTwin(c)&&alN0(c.airline)===alN0(a.airline)&&c.voucher&&tk(c.voucher)===v;
+      const C=changes.filter(c=>mine(c)&&isCx(c)&&(chgNight(c)||c.checkIn)===nt&&String(c.receivedAt||"")>since);if(!C.length)continue;
+      const last=C.reduce((m,c)=>String(c.receivedAt||"")>String(m.receivedAt||"")?c:m);
+      if(changes.some(c=>mine(c)&&!isCx(c)&&(chgNight(c)||c.checkIn)===nt&&String(c.receivedAt||"")>String(last.receivedAt||"")))continue; /* booked again after the cancellation */
+      const named=aoPad(a).filter(p=>p&&p.name);const cxN=C.reduce((t,c)=>t+(+c.rooms||1),0);
+      const txt=C.map(c=>JSON.stringify(c.crewList||c.crew||"")+" "+(c.notes||"")+" "+(c.overview||"")).join(" ").toUpperCase();
+      const allNamed=named.length>0&&named.every(p=>{const w=aoBare(p.name).toUpperCase().split(/[\s,\/]+/).filter(x=>x.length>2);return w.length>0&&w.every(x=>txt.includes(x))});
+      if(!(cxN>=Math.max(+a.rooms||1,named.length)||allNamed))continue;
+      const when=(()=>{try{return new Date(last.receivedAt).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}catch(e){return ""}})();
+      const cxNo=(String(last.notes||"").match(/Cancell?ation\s*No\.?\s*([A-Za-z0-9-]+)/i)||[])[1]||"";
+      const note=`Cancelled by ${a.airline}${when?" "+when:""}${cxNo?` · Cancellation No. ${cxNo}`:""}`;
+      await db.doc("addons/"+a.id).update({action:"Cancelled",cancelledAt:new Date().toISOString(),cancelFrom:last.id,cancelNote:note});Object.assign(a,{action:"Cancelled",cancelNote:note});n++}catch(e){}}
+    if(n){toast(`${n} add-on${n==1?"":"s"} marked Cancelled from the airline’s cancellation`);renderAll()}}
+  finally{aoCxBusy=false}}
+setTimeout(()=>{aoCxSweep();setInterval(aoCxSweep,10000)},8000);
 async function aoAutoSweep(){if(!db||!canWrite||!loaded.c||!loaded.ao)return;
   /* a batch of emails keeps landing while a sweep runs: don't drop those, sweep again when this one ends */
   if(aoAutoRun){aoAutoSweep.again=true;return}aoAutoRun=true;aoAutoSweep.again=false;
@@ -8219,7 +8239,7 @@ async function aoCarrySweep(){if(aoCarryBusy||!db||!canWrite||!loaded.ao)return;
 setInterval(()=>{aoCarrySweep()},20000);setTimeout(()=>{aoCarrySweep()},4000);
 function aoCardHTML(a,st){
   const stage=!!st,al=alOf(a.airline),cx=aoIsCx(a),night=aoNight(a),rooms=+a.rooms||1,arr=a.checkInTime||a.arrTime,key=stage?"s:"+st.i:a.id;
-  const notes=[a.crewGroup&&"Crew: "+a.crewGroup,a.summary&&"Summary: "+a.summary,a.comment,a.agentNotes&&"Agent notes: "+a.agentNotes,a.service&&"Booked via "+a.service,a.auth&&"UAL auth "+a.auth,a.notes].filter(Boolean);
+  const notes=[a.cancelNote&&"❌ "+a.cancelNote,a.crewGroup&&"Crew: "+a.crewGroup,a.summary&&"Summary: "+a.summary,a.comment,a.agentNotes&&"Agent notes: "+a.agentNotes,a.service&&"Booked via "+a.service,a.auth&&"UAL auth "+a.auth,a.notes].filter(Boolean);
   const isN=!stage&&aoIsNew(a);const RD=aoRevDiff(a),isRev=!!(RD||a.revise);const NI=aoNightInfo(a);
   const chg=k=>RD&&RD[k]?" ao-chg":"",was=k=>RD&&RD[k]?`<span class="ao-was">was ${esc(RD[k][0]||"–")}</span>`:"";
   const revBan=RD?(()=>{const L=[RD.checkIn&&["Check-in",RD.checkIn],RD.checkOut&&["Check-out",RD.checkOut],RD.flights&&["Flights",RD.flights],RD.rooms&&["Rooms",RD.rooms]].filter(Boolean);
