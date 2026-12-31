@@ -7809,7 +7809,7 @@ AO.fromApiPdf=lines=>{
     /* the "Old Version Of Booking" block of a REVISE: dates and names before the change, so the card can show what moved */
     oldVersion:(()=>{const oi=lines.findIndex(l=>/^Old Version Of Booking$/i.test(l));if(oi<0)return null;const OV=/^(\d{1,3})\s+(?:(\d{3,})\s+(.+?)\s+)?(\d{1,2}-[A-Za-z]{3}-\d{4})\s+(\d{1,2}:\d{2})\s+(\d{1,2}-[A-Za-z]{3}-\d{4})\s+(\d{1,2}:\d{2})\s+([A-Z_]+)$/;
       const L=[];for(const l of lines.slice(oi+1)){if(/^(Rate Information|AGENT NOTES)$/i.test(l))break;const m=l.match(OV);if(m)L.push(m)}if(!L.length)return null;
-      return {checkIn:aoDmy(L[0][4]),checkInTime:aoT(L[0][5]),checkOut:aoDmy(L[0][6]),checkOutTime:aoT(L[0][7]),rooms:L.length,open:L.filter(m=>/OPEN/.test(m[8])).length,people:L.filter(m=>m[3]).map(m=>aoName(m[3])),fromPdf:true}})(),
+      return {checkIn:aoDmy(L[0][4]),checkInTime:aoT(L[0][5]),checkOut:aoDmy(L[0][6]),checkOutTime:aoT(L[0][7]),rooms:L.length,open:L.filter(m=>/OPEN/.test(m[8])||!m[3]).length,people:L.filter(m=>m[3]).map(m=>aoName(m[3])),fromPdf:true}})(),
     paymentNotes:g(/Payment Notes\s+([^\n]+)/),total:g(/^Total\s+([\d.,]+)/m),card,source:"Add-room PDF"};
   return Object.values(groups).map(G=>Object.assign({},shared,G,{card:card?Object.assign({},card):null}));
 };
@@ -7962,7 +7962,7 @@ async function aoHandleFiles(files){files=[...(files||[])];if(!files.length)retu
   items.forEach(it=>{const d=it.d;if(it.already||!(d.oldPeople&&d.oldPeople.length))return;
     const plan=aoPlanRename(d.airline,aoNight(d),d.oldPeople,d.people,"");if(plan.length){it.rename=plan;it.dup=false}
     else if(d.nameOnly){it.sel=false;it.note="No add-on on file has these crew names, so there’s nothing to update. This change can go on the Change Log."}});
-  items.forEach(it=>{const d=it.d;const ov=d.oldVersion;if(it.already||!d.revise||!ov||!(ov.open>0))return;const named=(d.people||[]).filter(p=>p&&p.name);if(!named.length)return;const n=aoNight(d);
+  items.forEach(it=>{const d=it.d;const ov=d.oldVersion;if(it.already||!d.revise||!ov||!(ov.open>0))return;if(d.ref&&(addons||[]).some(a=>aoSameBooking(a,d)))return;const named=(d.people||[]).filter(p=>p&&p.name);if(!named.length)return;const n=aoNight(d);
     const B=(addons||[]).filter(a=>a.airline===d.airline&&!aoIsCx(a)&&aoIsBlock(a)&&aoCovers(a,n));if(!B.length)return;
     const has=B.find(a=>named.every(p=>aoPad(a).some(q=>q&&q.name&&aoSamePerson(q,p))));
     if(has){it.already=true;it.sel=false;it.note=`Already on the open block: ${named.map(p=>aoBare(p.name)).join(", ")} ${named.length==1?"is":"are"} named on the ${d.airline} block for this night.`;return}
@@ -8135,6 +8135,34 @@ async function aoReviseSweep(){if(!db||!canWrite||!loaded.ao)return;const key=ad
     try{await aoReplace(r.id,r,olds,"sweep")}catch(e){}}
   try{await aoDupSweep()}catch(e){}
   renderAll()}
+/* A REVISE of a block of rooms that are named one email at a time: its "Old Version" lists the whole block (some rows with no name: open rooms,
+   whatever their type — AD_HOC_OPEN, TAX_ADVANTAGED…) and its "New Booking" lists only the person being added or changed. */
+const aoRevOfBlock=d=>{const ov=d&&d.oldVersion;return !!(d&&d.revise&&ov&&ov.fromPdf&&(+ov.rooms||1)>1&&((ov.open||0)>0||(+ov.rooms||1)>(ov.people||[]).length)&&(+d.rooms||1)<(+ov.rooms||1))};
+/* …so it updates the block: that person's own stay and flights change (or they go into an open room); nobody else comes off and the room count stays */
+async function aoBlockRevise(b,d){const nowIso=new Date().toISOString();const n=Math.max(+b.rooms||1,aoPad(b).length,+(d.oldVersion&&d.oldVersion.rooms)||0);
+  const ppl=aoPad(b).map(p=>Object.assign({},p));while(ppl.length<n)ppl.push({name:"",empId:"",room:"",base:""});
+  const stay={arrFlight:d.arrFlight||"",depFlight:d.depFlight||"",checkIn:d.checkIn||"",checkInTime:d.checkInTime||"",checkOut:d.checkOut||"",checkOutTime:d.checkOutTime||"",po:d.ref||""};
+  const names=[];(d.people||[]).filter(p=>p&&p.name).forEach(p=>{let i=ppl.findIndex(q=>q&&q.name&&aoSamePerson(q,p));if(i<0)i=ppl.findIndex(q=>!q||!q.name);if(i<0){ppl.push({name:"",empId:"",room:"",base:""});i=ppl.length-1}
+    ppl[i]=Object.assign({},ppl[i],{name:ppl[i].name||p.name,empId:p.empId||ppl[i].empId||"",base:p.base||ppl[i].base||""},stay);names.push(p.name)});
+  const fills=(b.fills||[]).concat([{ref:d.ref||"",at:nowIso,names,revise:true}]);
+  const upd={people:ppl,rooms:Math.max(n,ppl.filter(p=>p&&p.name).length),fills,updatedAt:nowIso,fileName:[b.fileName,d.fileName].filter(Boolean).join(" + ")};
+  if(!b.agentNotes&&d.agentNotes)upd.agentNotes=d.agentNotes;
+  await db.doc("addons/"+b.id).update(upd);Object.assign(b,upd);return b}
+/* one-time repair: a block that a revise replaced (rooms 6 → 1, the other names gone): back to the block's rooms and names, the revised person keeping their new stay */
+let aoBlockRepDone=false;
+async function aoBlockRepair(){if(aoBlockRepDone||!db||!canWrite||!loaded.ao)return;aoBlockRepDone=true;let n=0;
+  for(const a of AOs().slice()){try{const ov=a.oldVersion;if(aoIsCx(a)||a.blockRepaired||!ov||!ov.fromPdf||!/revise/i.test(a.fileName||""))continue;
+      const or=+ov.rooms||1,named=(ov.people||[]).length;if(or<2||named>=or||(+a.rooms||1)>=or)continue;
+      const cur=aoPad(a).filter(p=>p&&p.name).map(p=>Object.assign({},p));
+      const stay={arrFlight:a.arrFlight||"",depFlight:a.depFlight||"",checkIn:a.checkIn||"",checkInTime:a.checkInTime||"",checkOut:a.checkOut||"",checkOutTime:a.checkOutTime||"",po:a.ref||""};
+      cur.forEach(p=>Object.assign(p,stay));
+      const oldP=(a.oldPeople&&a.oldPeople.length?a.oldPeople:(ov.people||[]).map(nm=>({name:nm,empId:""})));
+      oldP.forEach(p=>{if(!cur.some(q=>aoSamePerson(q,p)))cur.push({name:p.name,empId:p.empId||"",room:"",base:""})});
+      while(cur.length<or)cur.push({name:"",empId:"",room:"",base:""});
+      await db.doc("addons/"+a.id).update({people:cur,rooms:Math.max(or,cur.filter(p=>p&&p.name).length),checkIn:ov.checkIn||a.checkIn,checkInTime:ov.checkInTime||"",checkOut:ov.checkOut||a.checkOut,checkOutTime:ov.checkOutTime||"",
+        arrFlight:"",depFlight:"",oldVersion:null,revise:false,blockRepaired:true,updatedAt:new Date().toISOString()});n++}catch(e){}}
+  if(n){toast(`Restored ${n} block${n==1?"":"s"} a revise had cut down (the other names are back)`);renderAll()}}
+setTimeout(()=>{const t=setInterval(()=>{if(aoBlockRepDone){clearInterval(t);return}aoBlockRepair()},5000)},9000);
 async function aoSaveStage(){if(!aoStage||!aoStage.items||!db)return;let a=0,u=0,v=0,sk=0;const saved=[];
   try{
     let f=0,r=0;
@@ -8153,6 +8181,8 @@ async function aoSaveStage(){if(!aoStage||!aoStage.items||!db)return;let a=0,u=0
       if(d.ref&&d.source==="Add-room PDF"){const olds=addons.filter(a=>aoSameBooking(a,d));
         if(!d.revise&&olds.some(a=>a.revise)){sk++;continue}
         const diff=olds.filter(a=>!aoSameStay(a,d));
+        if(d.revise&&aoRevOfBlock(d)&&olds.length){const keep=olds.slice().sort((a,b)=>String(b.createdAt||"").localeCompare(String(a.createdAt||"")))[0];
+          const res=await aoBlockRevise(keep,d);if(res){saved.push(res);f+=1}continue}
         if(d.revise&&diff.length){const keep=olds.slice().sort((a,b)=>String(b.createdAt||"").localeCompare(String(a.createdAt||"")))[0];
           d.createdAt=nowIso;d.createdBy=myId||"";saved.push(await aoReplace(keep.id,d,olds));v++;continue}}
       const ex=aoDup(d);
