@@ -7956,13 +7956,16 @@ async function aoHandleFiles(files){files=[...(files||[])];if(!files.length)retu
       items.push({d,dup:!!aoDup(d),sel:!d.prebook})})}
     catch(e){errors.push((e&&e.message)||("Couldn’t read "+f.name))}}
   /* everyone on this voucher is already on an add-on for that night: nothing new to add */
-  items.forEach(it=>{const d=it.d;const named=(d.people||[]).filter(p=>p&&p.name);if(!named.length)return;const n=aoNight(d);
+  items.forEach(it=>{const d=it.d;if(aoRevOfBlock(d))return;const named=(d.people||[]).filter(p=>p&&p.name);if(!named.length)return;const n=aoNight(d);
     const on=(addons||[]).filter(a=>a.airline===d.airline&&!aoIsCx(a)&&aoCovers(a,n)&&(!d.ref||a.ref!==d.ref));
     if(on.length&&named.every(p=>on.some(a=>aoPad(a).some(q=>aoSamePerson(q,p))))){it.already=true;it.sel=false;it.note=`Already on file: ${named.map(p=>aoBare(p.name)).join(", ")} ${named.length==1?"is":"are"} already on the ${d.airline} add-on for this night.`}});
-  items.forEach(it=>{const d=it.d;if(it.already||!(d.oldPeople&&d.oldPeople.length))return;
+  items.forEach(it=>{const d=it.d;if(it.already||aoRevOfBlock(d)||!(d.oldPeople&&d.oldPeople.length))return;
     const plan=aoPlanRename(d.airline,aoNight(d),d.oldPeople,d.people,"");if(plan.length){it.rename=plan;it.dup=false}
     else if(d.nameOnly){it.sel=false;it.note="No add-on on file has these crew names, so there’s nothing to update. This change can go on the Change Log."}});
-  items.forEach(it=>{const d=it.d;const ov=d.oldVersion;if(it.already||!d.revise||!ov||!(ov.open>0))return;if(d.ref&&(addons||[]).some(a=>aoSameBooking(a,d)))return;const named=(d.people||[]).filter(p=>p&&p.name);if(!named.length)return;const n=aoNight(d);
+  /* a revise of a block whose crew each come with their own PO: it goes on the card that already holds the block's other names */
+  items.forEach(it=>{const d=it.d;if(it.already||!aoRevOfBlock(d))return;const b=aoBlockFor(d);if(!b)return;it.blockRev=b.id;it.dup=false;
+    const nm=(d.people||[]).filter(p=>p&&p.name).map(p=>aoBare(p.name)).join(", ");it.note=`Goes on the block${b.ref?` (PO ${b.ref})`:""}: ${nm} ${aoPad(b).some(q=>q&&q.name&&(d.people||[]).some(p=>p&&p.name&&aoSamePerson(q,p)))?"is updated there":"fills an open room"}.`});
+  items.forEach(it=>{const d=it.d;const ov=d.oldVersion;if(it.already||it.blockRev||!d.revise||!ov||!(ov.open>0))return;if(d.ref&&(addons||[]).some(a=>aoSameBooking(a,d)))return;const named=(d.people||[]).filter(p=>p&&p.name);if(!named.length)return;const n=aoNight(d);
     const B=(addons||[]).filter(a=>a.airline===d.airline&&!aoIsCx(a)&&aoIsBlock(a)&&aoCovers(a,n));if(!B.length)return;
     const has=B.find(a=>named.every(p=>aoPad(a).some(q=>q&&q.name&&aoSamePerson(q,p))));
     if(has){it.already=true;it.sel=false;it.note=`Already on the open block: ${named.map(p=>aoBare(p.name)).join(", ")} ${named.length==1?"is":"are"} named on the ${d.airline} block for this night.`;return}
@@ -8163,10 +8166,36 @@ async function aoBlockRepair(){if(aoBlockRepDone||!db||!canWrite||!loaded.ao)ret
         arrFlight:"",depFlight:"",oldVersion:null,revise:false,blockRepaired:true,updatedAt:new Date().toISOString()});n++}catch(e){}}
   if(n){toast(`Restored ${n} block${n==1?"":"s"} a revise had cut down (the other names are back)`);renderAll()}}
 setTimeout(()=>{const t=setInterval(()=>{if(aoBlockRepDone){clearInterval(t);return}aoBlockRepair()},5000)},9000);
+/* the block a block-revise belongs to: same airline and night, more than one room, and holding the other names its "Old Version" lists
+   (each crew member can come with their own PO, so the PO alone doesn't find it) */
+function aoBlockFor(d,skipId){const ov=d.oldVersion;if(!ov)return null;const n=aoNight(d);const newP=(d.people||[]).filter(p=>p&&p.name);
+  const others=(ov.people||[]).filter(nm=>!newP.some(p=>aoSamePerson(p,{name:nm})));
+  let best=null,bs=0;(addons||[]).forEach(a=>{if(a.id===skipId||a.airline!==d.airline||aoIsCx(a)||!aoCovers(a,n))return;const R=Math.max(+a.rooms||1,aoPad(a).length);if(R<2)return;
+    const ov2=others.filter(nm=>aoPad(a).some(q=>q&&q.name&&aoSamePerson(q,{name:nm}))).length;
+    const self=newP.filter(p=>aoPad(a).some(q=>q&&q.name&&aoSamePerson(q,p))).length; /* already named on this block */
+    const sameRooms=R===(+ov.rooms||0),sameDates=(!ov.checkIn||a.checkIn===ov.checkIn)&&(!ov.checkOut||a.checkOut===ov.checkOut)&&(!ov.checkInTime||!a.checkInTime||a.checkInTime===ov.checkInTime);
+    const shape=sameRooms&&sameDates&&aoOpenIdx(a).length>0; /* the block itself, before any names: its rooms and dates match the Old Version */
+    let sc=ov2+self+(aoIsBlock(a)?.5:0)+(sameRooms?.5:0)+(sameDates?.25:0);if(!ov2&&!self&&!shape&&!(aoIsBlock(a)&&sameRooms))return;if(sc>bs){bs=sc;best=a}});
+  return best}
+/* clean-up: a card a block-revise made on its own (Galante, PO 651e19) goes onto its block; its typed room / conf go with it. Never a card with a charged card. */
+let aoBlockMergeRun=false;
+async function aoBlockMerge(){if(aoBlockMergeRun||!db||!canWrite||!loaded.ao)return;aoBlockMergeRun=true;let n=0;
+  try{for(const c of AOs().slice()){try{const ov=c.oldVersion;if(aoIsCx(c)||c.cardChargedAt||!ov||!ov.fromPdf)continue;
+      const like=Object.assign({},c,{revise:true,people:aoPad(c).filter(p=>p&&p.name)});if(!aoRevOfBlock(like))continue;
+      const b=aoBlockFor(like,c.id);if(!b)continue;
+      await aoBlockRevise(b,Object.assign({},like,{fileName:c.fileName||""}));
+      /* carry a typed room / res. conf over, only into an empty box */
+      const P=aoPad(b).map(q=>Object.assign({},q));let moved=false;like.people.forEach(p=>{const q=P.find(x=>x&&x.name&&aoSamePerson(x,p));if(!q)return;["room","resConf"].forEach(k=>{if(p[k]&&!q[k]){q[k]=p[k];moved=true}})});
+      if(moved){await db.doc("addons/"+b.id).update({people:P});b.people=P}
+      await db.doc("addons/"+c.id).delete();n++}catch(e){}}
+    if(n){toast(`Moved ${n} add-on${n==1?"":"s"} onto ${n==1?"its":"their"} block (each crew member's own PO)`);renderAll()}}
+  finally{aoBlockMergeRun=false}}
+setTimeout(()=>{aoBlockMerge();setInterval(aoBlockMerge,15000)},12000);
 async function aoSaveStage(){if(!aoStage||!aoStage.items||!db)return;let a=0,u=0,v=0,sk=0;const saved=[];
   try{
     let f=0,r=0;
     for(const it of aoStage.items){if(!it.sel||it.d.prebook)continue;const d=Object.assign({},it.d);const nowIso=new Date().toISOString();
+      if(it.blockRev){const b=addons.find(x=>x.id===it.blockRev);if(b){saved.push(await aoBlockRevise(b,d));f+=(d.people||[]).filter(p=>p&&p.name).length;continue}}
       if(it.rename){r+=await aoApplyRename(it.rename,{arrFlight:d.arrFlight||"",depFlight:d.depFlight||"",checkIn:d.checkIn||"",checkInTime:d.checkInTime||"",checkOut:d.checkOut||"",checkOutTime:d.checkOutTime||"",po:d.ref||""});
         it.rename.forEach(x=>{const b=addons.find(y=>y.id===x.id);if(b&&!saved.includes(b))saved.push(b)});continue}
       if(it.d.nameOnly||it.already)continue;
