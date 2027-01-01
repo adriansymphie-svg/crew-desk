@@ -2845,7 +2845,23 @@ function crewOffFor(g){
     .forEach(c=>{(c.crewOff||[]).forEach(x=>{if(!off.some(y=>crewSame(y.name,x.name)))off.push(x)});(c.crewOn||[]).forEach(x=>{off=off.filter(y=>!crewSame(y.name,x.name))})});
   return off}
 const isOffCrew=(off,name)=>off.some(x=>crewSame(x.name,name));
-function crewTableHTML(g,editable){
+/* a room typed for a crew that so far only comes from a booking email: that crew's list is saved (names, times, booking number) with the room,
+   or the room goes on its saved list if one was made meanwhile */
+const roomBusy=new Set();
+async function roomFromChange(cid,i,v){if(!db||!canWrite)return;const c=changes.find(x=>x.id===cid);if(!c||!Array.isArray(c.crewList)||!c.crewList[i])return;
+  const night=chgNight(c);const me=Object.assign({},c,{bookingRef:c.voucher||""});const name=c.crewList[i].name;
+  const ex=dailies.find(x=>x.airline===c.airline&&groupNight(x)===night&&sameCrewGroup(x,me));
+  try{if(ex){const crew=(ex.crew||[]).map(x=>Object.assign({},x));let j=crew.findIndex(x=>crewSame(x.name,name));if(j<0){crew.push({rank:c.crewList[i].rank||"",name,room:""});j=crew.length-1}
+      if((crew[j].room||"")===v)return;crew[j].room=v;ex.crew=crew;await db.doc("dailies/"+ex.id).update({crew});return}
+    if(!v||roomBusy.has(cid))return;roomBusy.add(cid);
+    const crew=c.crewList.map((x,k)=>({rank:x.rank||"",name:x.name,room:k===i?v:(x.room||"")}));
+    await db.collection("dailies").add({airline:c.airline,flight:c.flight||"",from:"",arrival:c.arrival||"",checkIn:c.checkIn||night,night,checkOut:c.checkOut||"",wakeUp:c.wakeUp||"",pickup:c.pickup||"",
+      depFlight:c.depFlight||"",depTime:c.depTime||"",to:"",bookingRef:c.voucher||"",crew,namesFrom:"booking",timesFrom:"booking",fileName:"From the "+(c.airline==="Qatar Airways"?"Qatar":"ITA")+" booking email",uploadedAt:new Date().toISOString(),createdBy:myId||""});
+    toast(`Room saved · ${c.flight||"crew"} list saved with it`)}
+  catch(e){toast(writeErr(e))}finally{roomBusy.delete(cid)}}
+/* editable: a saved crew list (room boxes save to it); editCh: a crew that so far only comes from a booking email in the Change Log —
+   its room boxes work too, and the first room typed saves that crew list (with its booking number) */
+function crewTableHTML(g,editable,editCh){const rk=editable&&g.id?g.id:(editCh&&g.src==="change"&&g.srcId?"c|"+g.srcId:"");editable=!!rk;
   const off=crewOffFor(g);
   const list=(g.crew||[]).concat(off.filter(x=>!(g.crew||[]).some(c=>crewSame(c.name,x.name))).map(x=>Object.assign({},x,{_gone:true})));if(!list.length)return `<p class="sub" style="margin:0">${g.src==="schedule"?`${g.position?esc(g.position)+" · ":""}Names come with the daily manifest.`:"No names in this manifest."}</p>`;
   const pil=list.map((c,i)=>({c,i})).filter(x=>PILOT_R.has(String(x.c.rank||"").toUpperCase())),cab=list.map((c,i)=>({c,i})).filter(x=>!PILOT_R.has(String(x.c.rank||"").toUpperCase()));
@@ -2853,7 +2869,7 @@ function crewTableHTML(g,editable){
     const gone=c._gone||isOffCrew(off,c.name);
     if(gone)return `<tr class="c-off"><td>${c.rank?`<span class="rk">${esc(String(c.rank).toUpperCase())}</span>`:""}</td><td><span class="sur">${esc(sur)}</span> <span class="giv">${esc(rest)}</span></td><td><span class="c-tag">Removed${c.room?" · room "+esc(c.room):""}</span></td></tr>`;
     return `<tr><td>${c.rank?`<span class="rk" title="${esc(RANKS[String(c.rank).toUpperCase()]||c.rank)}">${esc(String(c.rank).toUpperCase())}</span>`:""}</td><td><span class="sur">${esc(sur)}</span> <span class="giv">${esc(rest)}</span></td>
-      <td>${editable?`<input class="room-in" inputmode="numeric" aria-label="Room for ${esc(c.name)}" data-room="${esc(g.id)}:${i}" value="${esc(c.room||"")}" placeholder="Room">`:esc(c.room||"")}</td></tr>`};
+      <td>${editable?`<input class="room-in" inputmode="numeric" aria-label="Room for ${esc(c.name)}" data-room="${esc(rk)}:${i}" value="${esc(c.room||"")}" placeholder="Room">`:esc(c.room||"")}</td></tr>`};
   const isGone=x=>x.c._gone||isOffCrew(off,x.c.name);
   const sec=(t,a)=>a.length?`<tr class="ct-h"><td colspan="3">${t} · ${a.filter(x=>!isGone(x)).length}${a.some(isGone)?` <span class="cd-off">${a.filter(isGone).length} removed</span>`:""}</td></tr>${a.filter(isGone).concat(a.filter(x=>!isGone(x))).map(row).join("")}`:"";
   const ranked=list.some(c=>c.rank);
@@ -2958,7 +2974,7 @@ function dailyGroupHTML(g,day,editable,selKey){
       <div class="fact"><span class="lab">Rooms</span><span class="val">${n}</span></div>
       <div class="fact"><span class="lab">Departs</span><span class="val">${esc(g.depFlight||"–")}${g.depTime?" "+fmtTime(g.depTime):""}${fsBtn(g.depFlight,g.checkOut)}</span>${g.to?`<span class="old info">to ${esc(g.to)}</span>`:""}</div>
     </div>
-    ${crewTableHTML(g,editable&&!!g.id)}
+    ${crewTableHTML(g,editable&&!!g.id,editable&&canWrite&&g.src==="change"&&!!g.srcId)}
     ${!g.id&&selKey?`<div class="k-foot"><span class="k-meta">${g.src==="change"?"From the Qatar booking email in the Change Log":"From the monthly schedule"} · ${(g.crew||[]).length} of ${(g.crew||[]).length+(g.blankRooms||0)} names on file</span>${dgActs(g,day,sk,k)}<button type="button" class="btn small" data-xedit="${esc(selKey)}" data-gal="${esc(g.airline)}" ${canWrite?"":"disabled"}>Add names &amp; times</button></div>${dgPanel(g,sk)}`:""}
     ${g.id?`<div class="k-foot"><span class="k-meta">${esc(g.fileName||"")}${g.bookingRef?" · Ref "+esc(g.bookingRef):""} · uploaded ${fmtStamp(g.uploadedAt)}</span>${editable?dgActs(g,day,sk,k):""}<button type="button" class="btn small" data-dgedit="${esc(g.id)}" ${canWrite?"":"disabled"}>Edit crew &amp; times</button><button type="button" class="k-edit" data-dgdel="${esc(g.id)}">Delete</button></div>${editable?dgPanel(g,sk):""}`:""}
   </article>`;
@@ -3024,6 +3040,7 @@ document.addEventListener("change",async ev=>{
   const t=ev.target;
   if(t.dataset.dfile){const a=t.dataset.dfile==="qatar"?"Qatar Airways":"ITA Airways";handleDailyFile(a,t.files[0]);t.value="";return}
   if(t.dataset.ddayin&&t.value){const a=t.dataset.ddayin==="qatar"?"Qatar Airways":"ITA Airways";dailyDay[a]=t.value;printSel[a].clear();renderDaily(a);return}
+  if(t.dataset.room&&t.dataset.room.startsWith("c|")){const [k,i]=t.dataset.room.split(":");await roomFromChange(k.slice(2),+i,t.value.trim());return}
   if(t.dataset.room){const [id,i]=t.dataset.room.split(":");const g=dailies.find(x=>x.id===id);if(!g||!db)return;const crew=(g.crew||[]).map(c=>Object.assign({},c));if(!crew[+i])return;
     const v=t.value.trim();if((crew[+i].room||"")===v)return;crew[+i].room=v;g.crew=crew;
     try{await db.doc("dailies/"+id).update({crew})}catch(e){toast(writeErr(e))}}
