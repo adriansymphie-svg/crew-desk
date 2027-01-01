@@ -1562,6 +1562,7 @@ function nightArrivals0(day){
   /* United's changes to each scheduled flight, read newest first (see mvPlan) */
   const cap0=new Map([...by].map(([k,o])=>[k,o.rooms]));const plan=mvPlan(day,(al,f)=>{const k=fk(al,f);return cap0.has(k)?cap0.get(k):null});const mvSkip=plan.skip;
   /* within one email, rooms moving to another flight go first, then time changes that stay on the same flight (47 6:15p → 47 6:50p), so the room that stays isn't the one handed to the other flight */
+  const qaRefDone=new Set();
   const sameFl=c=>{const w=c.was||{};return w.flight&&normFlight(w.flight)===normFlight(c.flight||"")?1:0};
   changes.slice().sort((x,y)=>String(x.receivedAt||"").localeCompare(String(y.receivedAt||""))||sameFl(x)-sameFl(y)).forEach(c=>{
     if(chgTwin(c)||vSkip.has(c.id)||mvSkip.has(c.id)||plan.drop.has(c.id))return;if(vch(c)&&!finalV.has(c.id))return;
@@ -1571,8 +1572,17 @@ function nightArrivals0(day){
     /* a Qatar / ITA daily crew list is already the final count for its flight: a change to that flight only notes what moved */
     const dk=fk(c.airline,c.flight||c.arrival);
     /* Qatar / ITA fly one crew per flight: a booking for a flight already on tonight's schedule is that same crew, not more rooms */
-    if(kind==="Scheduled"&&/^(Qatar Airways|ITA Airways)$/.test(c.airline)&&!dailyK.has(dk)&&STAY_TYPES.has(c.type)&&!isCx(c)&&onNight){const cur=by.get(dk);const sp=cur&&(cur.parts||[]).find(p=>p.kind==="Scheduled"&&p.rooms>0);
-      if(sp){const n2=+c.rooms||1;if(n2>sp.rooms){cur.rooms+=n2-sp.rooms;sp.rooms=n2}if(c.arrival&&c.arrival!==cur.time&&c.was){cur.wasList=(cur.wasList||[]).concat([{flight:c.flight,time:cur.time}]);cur.time=c.arrival}return}}
+    if(kind==="Scheduled"&&/^(Qatar Airways|ITA Airways)$/.test(c.airline)&&!dailyK.has(dk)&&STAY_TYPES.has(c.type)&&!isCx(c)&&onNight){
+      /* Qatar's booking emails can give just the flight number ("1085", read as QR 1085) for a crew the schedule has on UA 1085: same number, same crew */
+      let k2=dk;if(!by.get(k2)){const num=String(c.flight||"").replace(/\D/g,"");if(num){for(const [kk,o] of by){if(o.airline===c.airline&&String(o.flight||"").replace(/\D/g,"")===num&&(o.parts||[]).some(p=>p.kind==="Scheduled")){k2=kk;break}}}}
+      const cur=by.get(k2);const sp=cur&&(cur.parts||[]).find(p=>p.kind==="Scheduled"&&p.rooms>0);
+      if(sp){/* one booking number = one crew: it counts once, by how its rooms changed from its first email to its latest (20 → 19 takes one room off), never by adding its whole size again */
+        const ref=String(c.voucher||"");if(ref){if(qaRefDone.has(ref))return;qaRefDone.add(ref);
+          const L=changes.filter(x=>x.airline===c.airline&&String(x.voucher||"")===ref&&!isCx(x)&&!chgTwin(x)&&chgNight(x)===day).sort((a,b)=>String(a.receivedAt||"").localeCompare(String(b.receivedAt||"")));
+          const first=L[0]||c,last=L[L.length-1]||c;const from=+(first.was&&first.was.rooms)||+first.rooms||0,to=+last.rooms||0;
+          if(from&&to&&to!==from){const d=Math.max(-sp.rooms,to-from);sp.rooms+=d;cur.rooms+=d}
+          if(last.arrival&&last.arrival!==cur.time&&last.was){cur.wasList=(cur.wasList||[]).concat([{flight:last.flight,time:cur.time}]);cur.time=last.arrival}return}
+        const n2=+c.rooms||1;if(n2>sp.rooms){cur.rooms+=n2-sp.rooms;sp.rooms=n2}if(c.arrival&&c.arrival!==cur.time&&c.was){cur.wasList=(cur.wasList||[]).concat([{flight:c.flight,time:cur.time}]);cur.time=c.arrival}return}}
     if(kind==="Scheduled"&&dailyK.has(dk)){const cur=by.get(dk);if(cur&&onNight&&w.arrival&&w.arrival!==c.arrival){const x={flight:w.flight||c.flight||"",time:w.arrival};
         if(!(cur.wasList||[]).some(y=>y.flight===x.flight&&y.time===x.time))cur.wasList=(cur.wasList||[]).concat([x])}return}
     /* a move can only bring the rooms the old flight still had: UA 537 had 2, so however many times "537 → 1587" is logged, 1587 gets at most 2 */
@@ -2651,10 +2661,11 @@ const tabKey=a=>a==="Qatar Airways"?"qatar":"ita";
 function dayLabel(iso){return new Date(iso+"T12:00:00").toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}
 function groupNight(g){return g.night||(g.checkIn&&isEarly(g.checkInTime||g.arrival)?SCHED.addDays(g.checkIn,-1):g.checkIn)}
 /* Crews to show for a day: arriving that night or still in house. Crews leaving that day are left off (they show on the day they arrived). */
-function dedupeDailies(list){const by=new Map();
-  list.forEach(g=>{const k=[g.airline,groupNight(g),normFlight(g.flight),normFlight(g.depFlight||"")].join("|");const cur=by.get(k);
-    if(!cur||String(g.uploadedAt||g._mod||"")>String(cur.uploadedAt||cur._mod||""))by.set(k,g)});
-  return list.filter(g=>[...by.values()].includes(g))}
+/* the newest list for each crew: two crews on the same flights (different booking numbers / check-out days) each keep theirs */
+function dedupeDailies(list){const keep=[];
+  list.slice().sort((a,b)=>String(b.uploadedAt||b._mod||"").localeCompare(String(a.uploadedAt||a._mod||""))).forEach(g=>{
+    if(!keep.some(k=>k.airline===g.airline&&groupNight(k)===groupNight(g)&&normFlight(k.flight)===normFlight(g.flight)&&normFlight(k.depFlight||"")===normFlight(g.depFlight||"")&&sameCrewGroup(k,g)))keep.push(g)});
+  return list.filter(g=>keep.includes(g))}
 /* a crew marked "didn't come" (a Cancellation in the Change Log for that flight and night), newer than the list it would hide */
 function dgCancel(g,night,since){return changes.find(c=>c.airline===g.airline&&isCx(c)&&chgNight(c)===night&&sameCrewGroup(c,g)&&(!since||String(c.receivedAt||"")>=String(since)))||null}
 function dailyRelevant(a,day){return dedupeDailies(dailies).filter(g=>!dgCancel(g,groupNight(g),g.uploadedAt||g._mod)).filter(g=>g.airline===a&&groupNight(g)&&groupNight(g)<=day&&(g.checkOut||groupNight(g))>=day&&dgStatus(g,day)[0]!=="dep")}
@@ -3031,19 +3042,26 @@ function selectedGroups(airline,day){const sel=printSel[airline];const out=[];
   extraGroups(airline,day).forEach((g,i)=>{if(sel.has("x:"+day+":"+i))out.push(g)});
   return out}
 /* Same crew = same arrival flight and, when both sides know it, the same departure flight (QR 713 → QR 714 crew vs QR 713 → QR 8165 cargo pilots) */
-const sameCrewGroup=(a,b)=>!!a.flight&&!!b.flight&&normFlight(a.flight)===normFlight(b.flight)&&(!a.depFlight||!b.depFlight||normFlight(a.depFlight)===normFlight(b.depFlight));
+/* Two crews can share both flights (QR 713 → QR 714 tonight: booking 2823660 leaving Jan 2 and booking 2823675 leaving Jan 3): different booking numbers,
+   or different check-out dates when a booking number isn't known, are different crews */
+const crewRef=x=>String(x&&(x.bookingRef||(x.airline&&/^(Qatar Airways|ITA Airways)$/.test(x.airline)?x.voucher:""))||"");
+const sameCrewGroup=(a,b)=>{if(!a.flight||!b.flight||normFlight(a.flight)!==normFlight(b.flight))return false;if(a.depFlight&&b.depFlight&&normFlight(a.depFlight)!==normFlight(b.depFlight))return false;
+  const ra=crewRef(a),rb=crewRef(b);if(ra&&rb)return ra===rb;if(a.checkOut&&b.checkOut&&a.checkOut!==b.checkOut)return false;return true};
 function sheetGroups(airline,day){
   const out=[];
   const cxd=[];
-  dedupeDailies(dailies.filter(g=>g.airline===airline&&groupNight(g)===day)).filter(g=>{if(dgCancel(g,day,g.uploadedAt||g._mod)){cxd.push(g);return false}return true}).forEach(g=>out.push({airline,flight:g.flight,from:g.from,arrival:g.arrival,checkInTime:g.checkInTime,wakeUp:g.wakeUp,pickup:g.pickup,depFlight:g.depFlight,depTime:g.depTime,to:g.to,checkIn:g.checkIn,checkOut:g.checkOut,night:day,crew:(g.crew||[]).map(c=>({rank:c.rank,name:c.name,room:c.room})),src:"daily",srcId:g.id}));
+  dedupeDailies(dailies.filter(g=>g.airline===airline&&groupNight(g)===day)).filter(g=>{if(dgCancel(g,day,g.uploadedAt||g._mod)){cxd.push(g);return false}return true}).forEach(g=>out.push({airline,flight:g.flight,from:g.from,arrival:g.arrival,checkInTime:g.checkInTime,wakeUp:g.wakeUp,pickup:g.pickup,depFlight:g.depFlight,depTime:g.depTime,to:g.to,checkIn:g.checkIn,checkOut:g.checkOut,night:day,bookingRef:g.bookingRef||"",crew:(g.crew||[]).map(c=>({rank:c.rank,name:c.name,room:c.room})),src:"daily",srcId:g.id}));
   changes.filter(c=>c.airline===airline&&!isCx(c)&&chgNight(c)===day&&Array.isArray(c.crewList)&&c.crewList.length&&!out.some(o=>sameCrewGroup(o,c))&&!cxd.some(o=>sameCrewGroup(o,c))&&!dgCancel(c,day,c.receivedAt))
-    .forEach(c=>out.push({airline,flight:c.flight,arrival:c.arrival,wakeUp:c.wakeUp,pickup:c.pickup,wakeSet:!!c.wakeSet,depFlight:c.depFlight,depTime:c.depTime,checkIn:c.checkIn,checkOut:c.checkOut,night:day,crew:c.crewList.map(x=>({rank:x.rank,name:x.name,room:x.room||""})),blankRooms:Math.max(0,(+c.rooms||0)-c.crewList.length),src:"change",srcId:c.id}));
+    .forEach(c=>out.push({airline,flight:c.flight,arrival:c.arrival,wakeUp:c.wakeUp,pickup:c.pickup,wakeSet:!!c.wakeSet,depFlight:c.depFlight,depTime:c.depTime,checkIn:c.checkIn,checkOut:c.checkOut,night:day,bookingRef:crewRef(c),crew:c.crewList.map(x=>({rank:x.rank,name:x.name,room:x.room||""})),blankRooms:Math.max(0,(+c.rooms||0)-c.crewList.length),src:"change",srcId:c.id}));
   const m=scheduleFor(airline,day);if(!m)return out;
   /* Crews on the monthly schedule for this night that no daily manifest or change covers yet */
   /* A crew is matched on its arrival flight and, when both sides know it, its departure flight (e.g. cargo pilots ride in on QR 713 but leave on a QR 8xxx freighter) */
-  const covered=r=>out.some(o=>o.flight&&r.flight&&normFlight(o.flight)===normFlight(r.flight)&&(!o.depFlight||!r.depFlight||normFlight(o.depFlight)===normFlight(r.depFlight)));
+  const fit=(o,r)=>o.flight&&r.flight&&normFlight(o.flight)===normFlight(r.flight)&&(!o.depFlight||!r.depFlight||normFlight(o.depFlight)===normFlight(r.depFlight));
+  const tonight=(m.rows||[]).filter(r=>rowNight(m,r)===day);const used=new Set();
+  out.forEach(o=>{const c=tonight.filter(r=>!used.has(r)&&fit(o,r));const r=c.find(x=>o.checkOut&&x.checkOut===o.checkOut)||c[0];if(r)used.add(r)});
+  const covered=r=>used.has(r);
   const rows=(m.rows||[]).filter(r=>rowNight(m,r)===day&&!covered(r)&&!cxd.some(o=>sameCrewGroup(o,r))&&!dgCancel({airline,flight:r.flight,depFlight:r.depFlight},day));
-  const by={};rows.forEach(r=>{const k=(r.flight||r.depFlight||"")+"|"+(r.arrival||"")+"|"+(r.depFlight||"");(by[k]=by[k]||[]).push(r)});
+  const by={};rows.forEach(r=>{const k=(r.flight||r.depFlight||"")+"|"+(r.arrival||"")+"|"+(r.depFlight||"")+"|"+(r.checkOut||"");(by[k]=by[k]||[]).push(r)});
   const RC={Captain:"CP","First officer":"FO",Purser:"PU","Senior cabin crew":"SE","Cabin crew":"ST"};
   Object.values(by).forEach(rs=>{const r0=rs[0];
     const crew=rs.some(r=>r.name)?rs.map(r=>({rank:RC[r.position]||"",name:r.name.replace(/^([^,]+),\s*(.+)$/,(a,b,c)=>b.toUpperCase()+" "+c),room:""})):[];
