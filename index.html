@@ -2033,7 +2033,8 @@ function aoChipList(airline){const t=TODAY(),q=filt.q.trim().toLowerCase();
 /* is there an add-on on the Add-ons tab for this logged change? (same voucher / trip, or same airline + flight + night) */
 /* is add-on a the one for logged change c? Same voucher, or (when either has no voucher) same airline, flight and night.
    Two different vouchers on one flight (ADRIAN-2 and LONDON-1 both on UA 1587) are two add-ons, not one. */
-const aoIsFor=(a,c)=>{if(c.voucher&&a.ref)return aoVKey(a.ref)===aoVKey(c.voucher);
+const aoIsFor=(a,c)=>{if(c.voucher&&((a.fills||[]).some(f=>f&&f.ref&&aoVKey(f.ref)===aoVKey(c.voucher))||aoPad(a).some(p=>p&&p.po&&aoVKey(p.po)===aoVKey(c.voucher))))return true;
+  if(c.voucher&&a.ref)return aoVKey(a.ref)===aoVKey(c.voucher);
   if(a.airline!==c.airline||normFlight(a.arrFlight)!==normFlight(c.flight)||(aoNight(a)||a.checkIn)!==(chgNight(c)||c.checkIn))return false;
   const cc=aoConfOf(c),ac=String(a.conf||"").trim();return !cc||!ac||cc.toUpperCase().replace(/\s+/g,"")===ac.toUpperCase().replace(/\s+/g,"")};
 const aoHasFor=c=>AOs().some(a=>!aoIsCx(a)&&aoIsFor(a,c));
@@ -8182,7 +8183,9 @@ let aoBlockMergeRun=false;
 async function aoBlockMerge(){if(aoBlockMergeRun||!db||!canWrite||!loaded.ao)return;aoBlockMergeRun=true;let n=0;
   try{for(const c of AOs().slice()){try{const ov=c.oldVersion;if(aoIsCx(c)||c.cardChargedAt||!ov||!ov.fromPdf)continue;
       const like=Object.assign({},c,{revise:true,people:aoPad(c).filter(p=>p&&p.name)});if(!aoRevOfBlock(like))continue;
-      const b=aoBlockFor(like,c.id);if(!b)continue;
+      const b=aoBlockFor(like,c.id);
+      if(!b){const keepP=aoPad(c).filter(p=>p&&p.name);const blk=aoAsBlock(Object.assign({},c,{people:keepP}));blk.people.forEach(p=>{const o=keepP.find(q=>aoSamePerson(q,p));if(o){p.room=o.room||"";p.resConf=o.resConf||""}});
+        await db.doc("addons/"+c.id).update(Object.assign(blk,{updatedAt:new Date().toISOString()}));Object.assign(c,blk);n++;continue}
       await aoBlockRevise(b,Object.assign({},like,{fileName:c.fileName||""}));
       /* carry a typed room / res. conf over, only into an empty box */
       const P=aoPad(b).map(q=>Object.assign({},q));let moved=false;like.people.forEach(p=>{const q=P.find(x=>x&&x.name&&aoSamePerson(x,p));if(!q)return;["room","resConf"].forEach(k=>{if(p[k]&&!q[k]){q[k]=p[k];moved=true}})});
@@ -8191,11 +8194,19 @@ async function aoBlockMerge(){if(aoBlockMergeRun||!db||!canWrite||!loaded.ao)ret
     if(n){toast(`Moved ${n} add-on${n==1?"":"s"} onto ${n==1?"its":"their"} block (each crew member's own PO)`);renderAll()}}
   finally{aoBlockMergeRun=false}}
 setTimeout(()=>{aoBlockMerge();setInterval(aoBlockMerge,15000)},12000);
+/* the block a block-revise belongs to, built from that revise: all the rooms its "Old Version" lists, the block's own dates; the named person keeps their stay */
+function aoAsBlock(d){const ov=d.oldVersion||{};const R=Math.max(+ov.rooms||1,1);
+  const stay=p=>({arrFlight:d.arrFlight||"",depFlight:d.depFlight||"",checkIn:d.checkIn||"",checkInTime:d.checkInTime||"",checkOut:d.checkOut||"",checkOutTime:d.checkOutTime||"",po:d.ref||""});
+  const ppl=(d.people||[]).filter(p=>p&&p.name).map(p=>Object.assign({room:"",base:""},p,stay(p)));while(ppl.length<R)ppl.push({name:"",empId:"",room:"",base:""});
+  return {people:ppl,rooms:R,checkIn:ov.checkIn||d.checkIn,checkInTime:ov.checkInTime||"",checkOut:ov.checkOut||d.checkOut,checkOutTime:ov.checkOutTime||"",arrFlight:"",depFlight:"",
+    oldVersion:null,revise:false,blockFromRevise:true,fills:[{ref:d.ref||"",at:new Date().toISOString(),names:ppl.filter(p=>p.name).map(p=>p.name),revise:true}]}}
 async function aoSaveStage(){if(!aoStage||!aoStage.items||!db)return;let a=0,u=0,v=0,sk=0;const saved=[];
   try{
     let f=0,r=0;
     for(const it of aoStage.items){if(!it.sel||it.d.prebook)continue;const d=Object.assign({},it.d);const nowIso=new Date().toISOString();
       if(it.blockRev){const b=addons.find(x=>x.id===it.blockRev);if(b){saved.push(await aoBlockRevise(b,d));f+=(d.people||[]).filter(p=>p&&p.name).length;continue}}
+      /* a block revise with no block on file yet: this card becomes the block (all its rooms, the block's dates), so the next names join it */
+      if(aoRevOfBlock(d)&&!(d.ref&&addons.some(a=>aoSameBooking(a,d)))){const b2=aoBlockFor(d);if(b2){saved.push(await aoBlockRevise(b2,d));f++;continue}Object.assign(d,aoAsBlock(d))}
       if(it.rename){r+=await aoApplyRename(it.rename,{arrFlight:d.arrFlight||"",depFlight:d.depFlight||"",checkIn:d.checkIn||"",checkInTime:d.checkInTime||"",checkOut:d.checkOut||"",checkOutTime:d.checkOutTime||"",po:d.ref||""});
         it.rename.forEach(x=>{const b=addons.find(y=>y.id===x.id);if(b&&!saved.includes(b))saved.push(b)});continue}
       if(it.d.nameOnly||it.already)continue;
