@@ -2751,7 +2751,10 @@ async function readDailyFile(file,airline){
       if(sample&&imgs.length){const lim=await sample.limits().catch(()=>null);
         if(lim&&lim.images){try{const out=await sample.json(`This picture is an ITA Airways crew list ("Crew Info": Cockpit Crew and Cabin Crew). Read every row. Return ONLY JSON: {"crew":[{"rank":"Rk. column, e.g. CP FO PU SE ST","id":"Id column, e.g. IT401060","name":"Name column exactly as written, e.g. SALVATI , ALESSANDRO"}]}. Do not invent rows.`,{modelTier:"default",images:imgs.slice(0,lim.images.maxCount||3)});
           g.crew=(out&&Array.isArray(out.crew)?out.crew:[]).filter(x=>x&&x.name).map(x=>({rank:String(x.rank||"").trim().toUpperCase(),name:fixName(x.name),room:"",crewId:String(x.id||"").trim()}))}catch(err){note=" Claude couldn’t read the crew picture, so names come from the monthly schedule."}}}
-      if(!g.crew.length){g.crew=g.scheduleCrew;g.namesFrom="schedule";g.note=(note||" The crew names are a picture in this email, so they were filled in from the monthly schedule.")+" Check them against the email before printing."}
+      if(!g.crew.length){g.crew=g.scheduleCrew;g.namesFrom="schedule";
+        if(!g.crew.length){const mon=(()=>{try{return new Date(g.night+"T12:00").toLocaleString("en-US",{month:"long"})}catch(x){return "this month"}})();
+          g.note=(note||"")+` The crew names are a picture in this email, and the ITA schedule for ${mon} isn’t on Crew Desk yet, so no names could be filled in. Upload the ${mon} ITA schedule on the Manifests tab (or read this email in the online Crew Desk, which reads the picture), or type the names with Edit crew & times.`}
+        else g.note=(note||" The crew names are a picture in this email, so they were filled in from the monthly schedule.")+" Check them against the email before printing."}
       else g.namesFrom="email";
       if(g.timesNote)g.note=((g.note||"")+g.timesNote).trim();delete g.timesNote;
       delete g.scheduleCrew;return [g];}}
@@ -6547,6 +6550,15 @@ async function handleFile(file){
   if(!file)return;
   stage={file,busy:"Reading "+file.name+"…"};renderStage();
   const n=file.name.toLowerCase();
+  /* a daily crew email dropped here (ITA "CREW ARRIVING TODAY", a Qatar booking report or GenDec): it opens on that airline's tab to check and save;
+     any other email: a schedule attached to it (PDF / Excel) is read as usual */
+  if(isMailFile(file)){try{const e=await readMail(file);
+      const al=itaDailyFromEmail(e)?"ITA Airways":(e.html&&isQatarBooking(e.html))||/GEN\s*DEC|GENERAL DECLARATION/i.test(e.subject||"")?"Qatar Airways":"";
+      if(al){stage=null;renderStage();location.hash=al==="ITA Airways"?"#ita":"#qatar";toast(`That’s a daily ${al} crew email: opened on the ${al==='ITA Airways'?'ITA':'Qatar'} tab to check and save.`);setTimeout(()=>handleDailyFile(al,file),50);return}
+      const at=(e.attachments||[]).find(a=>/\.(pdf|xlsx|xls|csv)$/i.test(a.name||""));
+      if(at){const f2=new File([at.data||aoB64(at.b64||"")],at.name,{type:at.type||""});return handleFile(f2)}
+      stage={file,error:"That email has no schedule attached. For a daily crew email (ITA, Qatar), use that airline’s tab."};renderStage();return}
+    catch(err){stage={file,error:(err&&err.message)||"Couldn’t open that email."};renderStage();return}}
   /* the Southwest van company's monthly Hotel Pickup Sheet (654 LIMO) dropped here: saved as the Southwest pick-up times, not read as a schedule */
   if(/\.pdf$/.test(n)||file.type==="application/pdf"){try{const msg=await limoImport(file);if(msg){stage=null;renderStage();try{renderAll()}catch(e){}return}}catch(e){stage=null;renderStage();toast(writeErr(e));return}}
   try{
