@@ -2839,10 +2839,17 @@ function crewOffFor(g){
   if(!g)return [];const night=groupNight(g);let off=(g.crewOff||[]).slice();
   /* a crew list saved after an email (for example the General Declaration) is the newer word: that email's removals no longer apply */
   const listAt=String(g.uploadedAt||g._mod||"");
-  changes.filter(c=>c.airline===g.airline&&!isCx(c)&&(c.crewOff||c.crewOn)&&((g.bookingRef&&String(c.voucher||"")===g.bookingRef)||(sameCrewGroup(c,g)&&chgNight(c)===night))
+  /* only this crew's own emails: when both sides have a booking number it has to be the same one (QR 713 tonight: 2823660 and 2823675 are two crews) */
+  const ref=crewRef(g);
+  changes.filter(c=>c.airline===g.airline&&!isCx(c)&&(c.crewOff||c.crewOn)&&(ref&&c.voucher?String(c.voucher)===ref:((g.bookingRef&&String(c.voucher||"")===g.bookingRef)||(sameCrewGroup(c,g)&&chgNight(c)===night)))
       &&!((g.crew||[]).length&&listAt&&String(c.receivedAt||c.updatedAt||"")<listAt))
     .sort((a,b)=>String(a.receivedAt||"").localeCompare(String(b.receivedAt||"")))
     .forEach(c=>{(c.crewOff||[]).forEach(x=>{if(!off.some(y=>crewSame(y.name,x.name)))off.push(x)});(c.crewOn||[]).forEach(x=>{off=off.filter(y=>!crewSame(y.name,x.name))})});
+  /* never "removed": someone on this crew's own latest booking list, or on another crew's list tonight (they're staying, just with the other crew) */
+  if(off.length){const mine=ref?changes.filter(c=>c.airline===g.airline&&String(c.voucher||"")===ref&&!isCx(c)&&Array.isArray(c.crewList)&&c.crewList.length).sort((a,b)=>String(b.receivedAt||"").localeCompare(String(a.receivedAt||"")))[0]:null;
+    const others=[...dailies.filter(x=>x.airline===g.airline&&x.id!==g.id&&groupNight(x)===night&&crewRef(x)!==ref).map(x=>x.crew||[]),
+      ...changes.filter(c=>c.airline===g.airline&&!isCx(c)&&chgNight(c)===night&&c.voucher&&String(c.voucher)!==ref&&Array.isArray(c.crewList)).map(c=>c.crewList)].flat();
+    off=off.filter(x=>!(mine&&mine.crewList.some(y=>crewSame(y.name,x.name)))&&!(ref&&others.some(y=>y&&crewSame(y.name,x.name))))}
   return off}
 const isOffCrew=(off,name)=>off.some(x=>crewSame(x.name,name));
 /* a room typed for a crew that so far only comes from a booking email: that crew's list is saved (names, times, booking number) with the room,
@@ -7228,7 +7235,7 @@ function qatarBookingChange(g){
   const key=n=>String(n||"").toLowerCase().replace(/[^a-z]/g,"");
   let pl=Array.isArray(P.crewList)&&P.crewList.length>=(+P.rooms||1)?P.crewList:[];
   if(!pl.length){const night=isEarly(g.checkInTime||g.arrival)?SCHED.addDays(g.checkIn,-1):g.checkIn;
-    const dg=dailies.find(x=>x.airline==="Qatar Airways"&&((g.bookingRef&&x.bookingRef===g.bookingRef)||(sameCrewGroup(x,g)&&groupNight(x)===night))&&(x.crew||[]).length);if(dg)pl=dg.crew}
+    const dg=dailies.find(x=>x.airline==="Qatar Airways"&&(g.bookingRef&&x.bookingRef?x.bookingRef===g.bookingRef:(sameCrewGroup(x,Object.assign({airline:"Qatar Airways"},g))&&groupNight(x)===night))&&(x.crew||[]).length);if(dg)pl=dg.crew}
   if(pl.length){const now=new Set(g.crew.map(x=>key(x.name))),was=new Set(pl.map(x=>key(x.name)));
     /* names can be cut short in the booking report ("AMARASEKARA Hettiarachchige I"), so a name that starts the other counts as the same person */
     const off=pl.filter(x=>!g.crew.some(y=>crewSame(x.name,y.name))),on=g.crew.filter(y=>!pl.some(x=>crewSame(x.name,y.name)));
